@@ -1,0 +1,6 @@
+{
+  "name": "College Bus Pass Management System (CBPMS)",
+  "description": "Digital bus pass applications, route schedules, QR verification, and fleet administration for Oriental University, Indore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

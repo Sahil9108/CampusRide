@@ -1,0 +1,511 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'sahilchoudhary81094@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isStaff() {
+      return isVerifiedUser() && exists(/databases/$(database)/documents/staff/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.isActive == true;
+    }
+
+    function isStaffOrAdmin() {
+      return isAdmin() || isStaff();
+    }
+
+    function isActiveUser() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true;
+    }
+
+    function isSafeOptionalUrl(data, fieldName) {
+      return !(fieldName in data) ||
+        (data[fieldName] is string && data[fieldName].size() <= 500 &&
+          (data[fieldName] == '' || data[fieldName].matches('^https?://.*')));
+    }
+
+    function hasValidApplicationFee(data) {
+      return exists(/databases/$(database)/documents/settings/public_config)
+        ? (
+            (data.duration == 'MONTHLY' && data.feeAmount == get(/databases/$(database)/documents/settings/public_config).data.monthlyFee) ||
+            (data.duration == 'SEMESTER' && data.feeAmount == get(/databases/$(database)/documents/settings/public_config).data.semesterFee) ||
+            (data.duration == 'ANNUAL' && data.feeAmount == get(/databases/$(database)/documents/settings/public_config).data.annualFee)
+          )
+        : (
+            (data.duration == 'MONTHLY' && data.feeAmount == 1200) ||
+            (data.duration == 'SEMESTER' && data.feeAmount == 6000) ||
+            (data.duration == 'ANNUAL' && data.feeAmount == 11000)
+          );
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserAccount(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'fullName', 'enrollmentNumber', 'phoneNumber',
+          'course', 'semester', 'role', 'isActive', 'termsAccepted', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'fullName', 'enrollmentNumber', 'phoneNumber',
+          'course', 'semester', 'role', 'isActive', 'photoUrl', 'termsAccepted', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+        data.enrollmentNumber is string && data.enrollmentNumber.size() >= 3 && data.enrollmentNumber.size() <= 40 &&
+        data.phoneNumber is string && data.phoneNumber.size() >= 7 && data.phoneNumber.size() <= 20 &&
+        data.course is string && data.course.size() >= 2 && data.course.size() <= 80 &&
+        data.semester is string && data.semester.size() >= 1 && data.semester.size() <= 20 &&
+        data.role in ['STUDENT', 'STAFF', 'ADMIN'] &&
+        data.isActive is bool &&
+        data.termsAccepted is bool &&
+        isSafeOptionalUrl(data, 'photoUrl') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStaffMember(data) {
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'assignedBusNumbers', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'fullName', 'assignedBusNumbers', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+        data.assignedBusNumbers is list && data.assignedBusNumbers.size() <= 10 &&
+        (data.assignedBusNumbers.size() == 0 || (data.assignedBusNumbers[0] is string && data.assignedBusNumbers[0].size() <= 30)) &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBus(data) {
+      return data.keys().hasAll(['busNumber', 'registrationNumber', 'capacity', 'driverName', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['busNumber', 'registrationNumber', 'capacity', 'driverName', 'status', 'createdAt', 'updatedAt']) &&
+        data.busNumber is string && data.busNumber.size() >= 1 && data.busNumber.size() <= 30 &&
+        data.registrationNumber is string && data.registrationNumber.size() >= 3 && data.registrationNumber.size() <= 40 &&
+        data.capacity is int && data.capacity >= 5 && data.capacity <= 120 &&
+        data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 100 &&
+        data.status in ['ACTIVE', 'INACTIVE', 'MAINTENANCE'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoute(data) {
+      return data.keys().hasAll(['routeName', 'busId', 'busNumber', 'startLocation', 'destination', 'status', 'stops', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['routeName', 'busId', 'busNumber', 'startLocation', 'destination', 'status', 'stops', 'createdAt', 'updatedAt']) &&
+        data.routeName is string && data.routeName.size() >= 2 && data.routeName.size() <= 120 &&
+        data.busId is string && data.busId.size() >= 1 && data.busId.size() <= 128 &&
+        data.busNumber is string && data.busNumber.size() >= 1 && data.busNumber.size() <= 30 &&
+        data.startLocation is string && data.startLocation.size() >= 2 && data.startLocation.size() <= 120 &&
+        data.destination is string && data.destination.size() >= 2 && data.destination.size() <= 120 &&
+        data.status in ['ACTIVE', 'INACTIVE'] &&
+        data.stops is list && data.stops.size() >= 2 && data.stops.size() <= 20 &&
+        data.stops[0] is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidApplication(data) {
+      return data.keys().hasAll([
+          'applicationNumber', 'studentUid', 'studentName', 'enrollmentNumber',
+          'studentCourse', 'studentSemester', 'routeId', 'routeName', 'busNumber',
+          'pickupStop', 'destinationStop', 'duration', 'requestedStartDate',
+          'feeAmount', 'documentType', 'documentFileName', 'documentSizeKb',
+          'status', 'submittedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'applicationNumber', 'studentUid', 'studentName', 'enrollmentNumber',
+          'studentCourse', 'studentSemester', 'routeId', 'routeName', 'busNumber',
+          'pickupStop', 'destinationStop', 'duration', 'requestedStartDate',
+          'feeAmount', 'documentType', 'documentFileName', 'documentSizeKb',
+          'status', 'adminRemarks', 'reviewedByUid', 'reviewedByEmail', 'reviewedAt',
+          'submittedAt', 'updatedAt'
+        ]) &&
+        data.applicationNumber is string && data.applicationNumber.size() >= 4 && data.applicationNumber.size() <= 40 &&
+        data.studentUid is string && data.studentUid.size() >= 1 && data.studentUid.size() <= 128 &&
+        data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 120 &&
+        data.enrollmentNumber is string && data.enrollmentNumber.size() >= 3 && data.enrollmentNumber.size() <= 40 &&
+        data.studentCourse is string && data.studentCourse.size() >= 1 && data.studentCourse.size() <= 80 &&
+        data.studentSemester is string && data.studentSemester.size() >= 1 && data.studentSemester.size() <= 20 &&
+        data.routeId is string && data.routeId.size() >= 1 && data.routeId.size() <= 128 &&
+        data.routeName is string && data.routeName.size() >= 2 && data.routeName.size() <= 120 &&
+        data.busNumber is string && data.busNumber.size() >= 1 && data.busNumber.size() <= 30 &&
+        data.pickupStop is string && data.pickupStop.size() >= 1 && data.pickupStop.size() <= 120 &&
+        data.destinationStop is string && data.destinationStop.size() >= 1 && data.destinationStop.size() <= 120 &&
+        data.pickupStop != data.destinationStop &&
+        data.duration in ['MONTHLY', 'SEMESTER', 'ANNUAL'] &&
+        data.requestedStartDate is string && data.requestedStartDate.size() >= 8 && data.requestedStartDate.size() <= 20 &&
+        data.feeAmount is number && data.feeAmount >= 0 && data.feeAmount <= 100000 &&
+        data.documentType is string && data.documentType.size() >= 2 && data.documentType.size() <= 60 &&
+        data.documentFileName is string && data.documentFileName.size() >= 3 && data.documentFileName.size() <= 160 &&
+        data.documentFileName.matches('.*\\.(pdf|jpg|jpeg|png|PDF|JPG|JPEG|PNG)$') &&
+        data.documentSizeKb is number && data.documentSizeKb >= 1 && data.documentSizeKb <= 10240 &&
+        data.status in ['PENDING', 'UNDER_REVIEW', 'CORRECTION_REQUIRED', 'APPROVED', 'REJECTED', 'CANCELLED'] &&
+        (!('adminRemarks' in data) || (data.adminRemarks is string && data.adminRemarks.size() <= 500)) &&
+        (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128)) &&
+        (!('reviewedByEmail' in data) || (data.reviewedByEmail is string && data.reviewedByEmail.size() <= 160)) &&
+        (!('reviewedAt' in data) || (data.reviewedAt is string && data.reviewedAt.size() <= 40)) &&
+        data.submittedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBusPass(data) {
+      return data.keys().hasAll([
+          'passNumber', 'applicationId', 'studentUid', 'studentName', 'enrollmentNumber',
+          'routeId', 'routeName', 'busNumber', 'pickupStop', 'destinationStop',
+          'issueDate', 'validFrom', 'validUntil', 'status', 'verificationToken',
+          'issuedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'passNumber', 'applicationId', 'studentUid', 'studentName', 'enrollmentNumber',
+          'studentPhotoUrl', 'routeId', 'routeName', 'busNumber', 'pickupStop', 'destinationStop',
+          'issueDate', 'validFrom', 'validUntil', 'status', 'verificationToken',
+          'issuedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.passNumber is string && data.passNumber.size() >= 4 && data.passNumber.size() <= 40 &&
+        data.applicationId is string && data.applicationId.size() >= 1 && data.applicationId.size() <= 128 &&
+        data.studentUid is string && data.studentUid.size() >= 1 && data.studentUid.size() <= 128 &&
+        data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 120 &&
+        data.enrollmentNumber is string && data.enrollmentNumber.size() >= 3 && data.enrollmentNumber.size() <= 40 &&
+        isSafeOptionalUrl(data, 'studentPhotoUrl') &&
+        data.routeId is string && data.routeId.size() >= 1 && data.routeId.size() <= 128 &&
+        data.routeName is string && data.routeName.size() >= 2 && data.routeName.size() <= 120 &&
+        data.busNumber is string && data.busNumber.size() >= 1 && data.busNumber.size() <= 30 &&
+        data.pickupStop is string && data.pickupStop.size() >= 1 && data.pickupStop.size() <= 120 &&
+        data.destinationStop is string && data.destinationStop.size() >= 1 && data.destinationStop.size() <= 120 &&
+        data.issueDate is string && data.issueDate.size() >= 8 && data.issueDate.size() <= 20 &&
+        data.validFrom is string && data.validFrom.size() >= 8 && data.validFrom.size() <= 20 &&
+        data.validUntil is string && data.validUntil.size() >= 8 && data.validUntil.size() <= 20 &&
+        data.status in ['ACTIVE', 'EXPIRED', 'SUSPENDED', 'REVOKED'] &&
+        data.verificationToken is string && data.verificationToken.size() >= 16 && data.verificationToken.size() <= 128 &&
+        data.issuedByUid is string && data.issuedByUid.size() >= 1 && data.issuedByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPassVerification(data) {
+      return data.keys().hasAll([
+          'passNumber', 'studentInitials', 'enrollmentMasked', 'busNumber',
+          'routeName', 'validFrom', 'validUntil', 'status', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'passNumber', 'studentInitials', 'enrollmentMasked', 'busNumber',
+          'routeName', 'validFrom', 'validUntil', 'status', 'updatedAt'
+        ]) &&
+        data.passNumber is string && data.passNumber.size() >= 4 && data.passNumber.size() <= 40 &&
+        data.studentInitials is string && data.studentInitials.size() >= 1 && data.studentInitials.size() <= 10 &&
+        data.enrollmentMasked is string && data.enrollmentMasked.size() >= 3 && data.enrollmentMasked.size() <= 40 &&
+        data.busNumber is string && data.busNumber.size() >= 1 && data.busNumber.size() <= 30 &&
+        data.routeName is string && data.routeName.size() >= 2 && data.routeName.size() <= 120 &&
+        data.validFrom is string && data.validFrom.size() >= 8 && data.validFrom.size() <= 20 &&
+        data.validUntil is string && data.validUntil.size() >= 8 && data.validUntil.size() <= 20 &&
+        data.status in ['ACTIVE', 'EXPIRED', 'SUSPENDED', 'REVOKED'] &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['userId', 'title', 'message', 'notificationType', 'isRead', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'title', 'message', 'notificationType', 'isRead', 'createdAt']) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+        data.notificationType in [
+          'REGISTRATION', 'APPLICATION_SUBMITTED', 'UNDER_REVIEW', 'CORRECTION_REQUIRED',
+          'APPROVED', 'REJECTED', 'PASS_ISSUED', 'PASS_RENEWED', 'PASS_SUSPENDED',
+          'PASS_REVOKED', 'EXPIRY_REMINDER'
+        ] &&
+        data.isRead is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorEmail', 'action', 'entityType', 'entityId', 'details', 'createdAt']) &&
+        data.keys().hasOnly(['actorUid', 'actorEmail', 'action', 'entityType', 'entityId', 'details', 'createdAt']) &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160 &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+        data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 40 &&
+        data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSystemSettings(data) {
+      return data.keys().hasAll([
+          'monthlyFee', 'semesterFee', 'annualFee', 'maxUploadSizeMb',
+          'requiredDocumentTypes', 'expiryReminderDays', 'supportEmail', 'supportPhone', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'monthlyFee', 'semesterFee', 'annualFee', 'maxUploadSizeMb',
+          'requiredDocumentTypes', 'expiryReminderDays', 'supportEmail', 'supportPhone', 'seeded', 'updatedAt'
+        ]) &&
+        data.monthlyFee is number && data.monthlyFee >= 0 && data.monthlyFee <= 100000 &&
+        data.semesterFee is number && data.semesterFee >= 0 && data.semesterFee <= 200000 &&
+        data.annualFee is number && data.annualFee >= 0 && data.annualFee <= 400000 &&
+        data.maxUploadSizeMb is int && data.maxUploadSizeMb >= 1 && data.maxUploadSizeMb <= 20 &&
+        data.requiredDocumentTypes is list && data.requiredDocumentTypes.size() >= 1 && data.requiredDocumentTypes.size() <= 10 &&
+        data.requiredDocumentTypes[0] is string && data.requiredDocumentTypes[0].size() <= 60 &&
+        data.expiryReminderDays is int && data.expiryReminderDays >= 1 && data.expiryReminderDays <= 60 &&
+        data.supportEmail is string && data.supportEmail.size() >= 3 && data.supportEmail.size() <= 160 &&
+        data.supportPhone is string && data.supportPhone.size() >= 5 && data.supportPhone.size() <= 30 &&
+        (!('seeded' in data) || data.seeded is bool) &&
+        data.updatedAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create: if isValidId(userId) && isVerifiedUser() &&
+        isValidUserAccount(incoming()) &&
+        incoming().uid == userId &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) && incoming().role == 'STUDENT' && incoming().isActive == true && incoming().termsAccepted == true) ||
+          isAdmin()
+        );
+      allow update: if isValidId(userId) && isVerifiedUser() &&
+        isValidUserAccount(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().isActive == existing().isActive &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phoneNumber', 'course', 'semester', 'photoUrl', 'updatedAt'])) ||
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'enrollmentNumber', 'phoneNumber', 'course', 'semester', 'role', 'isActive', 'photoUrl', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(adminId) && isAdmin() && isValidAdminMarker(incoming()) && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /staff/{staffId} {
+      allow get: if isValidId(staffId) && (isOwner(staffId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create: if isValidId(staffId) && isAdmin() &&
+        isValidStaffMember(incoming()) &&
+        incoming().uid == staffId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(staffId) && isAdmin() &&
+        isValidStaffMember(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'assignedBusNumbers', 'isActive', 'updatedAt']);
+      allow delete: if isValidId(staffId) && isAdmin();
+    }
+
+    match /buses/{busId} {
+      allow get: if isValidId(busId);
+      allow list: if true;
+      allow create: if isValidId(busId) && isAdmin() &&
+        isValidBus(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(busId) && isAdmin() &&
+        isValidBus(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['busNumber', 'registrationNumber', 'capacity', 'driverName', 'status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /routes/{routeId} {
+      allow get: if isValidId(routeId);
+      allow list: if true;
+      allow create: if isValidId(routeId) && isAdmin() &&
+        isValidRoute(incoming()) &&
+        exists(/databases/$(database)/documents/buses/$(incoming().busId)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(routeId) && isAdmin() &&
+        isValidRoute(incoming()) &&
+        exists(/databases/$(database)/documents/buses/$(incoming().busId)) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['routeName', 'busId', 'busNumber', 'startLocation', 'destination', 'status', 'stops', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /applications/{applicationId} {
+      allow get: if isValidId(applicationId) && (isAdmin() || (isSignedIn() && existing().studentUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().studentUid == request.auth.uid);
+      allow create: if isValidId(applicationId) && isActiveUser() &&
+        isValidApplication(incoming()) &&
+        hasValidApplicationFee(incoming()) &&
+        incoming().studentUid == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        exists(/databases/$(database)/documents/routes/$(incoming().routeId)) &&
+        get(/databases/$(database)/documents/routes/$(incoming().routeId)).data.status == 'ACTIVE' &&
+        incoming().submittedAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(applicationId) && isVerifiedUser() &&
+        isValidApplication(incoming()) &&
+        incoming().applicationNumber == existing().applicationNumber &&
+        incoming().studentUid == existing().studentUid &&
+        incoming().submittedAt == existing().submittedAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() &&
+            existing().status in ['PENDING', 'UNDER_REVIEW', 'CORRECTION_REQUIRED'] &&
+            incoming().status in ['UNDER_REVIEW', 'CORRECTION_REQUIRED', 'APPROVED', 'REJECTED'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminRemarks', 'reviewedByUid', 'reviewedByEmail', 'reviewedAt', 'updatedAt'])) ||
+          (isActiveUser() &&
+            isOwner(existing().studentUid) &&
+            existing().status == 'CORRECTION_REQUIRED' &&
+            incoming().status == 'PENDING' &&
+            hasValidApplicationFee(incoming()) &&
+            exists(/databases/$(database)/documents/routes/$(incoming().routeId)) &&
+            get(/databases/$(database)/documents/routes/$(incoming().routeId)).data.status == 'ACTIVE' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'routeId', 'routeName', 'busNumber', 'pickupStop', 'destinationStop',
+              'duration', 'requestedStartDate', 'feeAmount', 'documentType',
+              'documentFileName', 'documentSizeKb', 'status', 'updatedAt'
+            ])) ||
+          (isActiveUser() &&
+            isOwner(existing().studentUid) &&
+            existing().status in ['PENDING', 'CORRECTION_REQUIRED'] &&
+            incoming().status == 'CANCELLED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /passes/{passId} {
+      allow get: if isValidId(passId) && (isStaffOrAdmin() || (isSignedIn() && existing().studentUid == request.auth.uid));
+      allow list: if isStaffOrAdmin() || (isSignedIn() && existing().studentUid == request.auth.uid);
+      allow create: if isValidId(passId) && isAdmin() &&
+        isValidBusPass(incoming()) &&
+        incoming().applicationId == passId &&
+        exists(/databases/$(database)/documents/applications/$(passId)) &&
+        get(/databases/$(database)/documents/applications/$(passId)).data.status == 'APPROVED' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(passId) && isAdmin() &&
+        isValidBusPass(incoming()) &&
+        incoming().applicationId == existing().applicationId &&
+        incoming().passNumber == existing().passNumber &&
+        incoming().studentUid == existing().studentUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['validFrom', 'validUntil', 'status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /pass_verifications/{token} {
+      allow get: if isValidId(token);
+      allow list: if false;
+      allow create: if isValidId(token) && isAdmin() &&
+        isValidPassVerification(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(token) && isAdmin() &&
+        isValidPassVerification(incoming()) &&
+        incoming().passNumber == existing().passNumber &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['validFrom', 'validUntil', 'status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isValidId(notificationId) && isVerifiedUser() &&
+        isValidNotification(incoming()) &&
+        incoming().isRead == false &&
+        incoming().createdAt == request.time &&
+        (
+          isAdmin() ||
+          (incoming().userId == request.auth.uid && incoming().notificationType in ['REGISTRATION', 'APPLICATION_SUBMITTED'])
+        );
+      allow update: if isValidId(notificationId) && isVerifiedUser() &&
+        isValidNotification(incoming()) &&
+        isOwner(existing().userId) &&
+        incoming().userId == existing().userId &&
+        incoming().title == existing().title &&
+        incoming().message == existing().message &&
+        incoming().notificationType == existing().notificationType &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if false;
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin() &&
+        isValidAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && (settingId == 'public_config' || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(settingId) && isAdmin() &&
+        isValidSystemSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

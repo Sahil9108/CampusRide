@@ -1,0 +1,252 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user account and student profile record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "enrollmentNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "phoneNumber": { "type": "string", "minLength": 7, "maxLength": 20 },
+        "course": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "semester": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "role": { "type": "string", "enum": ["STUDENT", "STAFF", "ADMIN"] },
+        "isActive": { "type": "boolean" },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "termsAccepted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "enrollmentNumber", "phoneNumber", "course", "semester", "role", "isActive", "termsAccepted", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted administrator membership marker keyed by Firebase UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Authorized transportation department staff profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "assignedBusNumbers": { "type": "array" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "assignedBusNumbers", "isActive", "createdAt", "updatedAt"]
+    },
+    "Bus": {
+      "title": "Bus",
+      "description": "College transportation fleet bus record.",
+      "type": "object",
+      "properties": {
+        "busNumber": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "registrationNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "capacity": { "type": "number" },
+        "driverName": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE", "MAINTENANCE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["busNumber", "registrationNumber", "capacity", "driverName", "status", "createdAt", "updatedAt"]
+    },
+    "Route": {
+      "title": "Route",
+      "description": "Active or inactive college bus route with ordered stops.",
+      "type": "object",
+      "properties": {
+        "routeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "busId": { "type": "string", "maxLength": 128 },
+        "busNumber": { "type": "string", "maxLength": 30 },
+        "startLocation": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "destination": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE"] },
+        "stops": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["routeName", "busId", "busNumber", "startLocation", "destination", "status", "stops", "createdAt", "updatedAt"]
+    },
+    "Application": {
+      "title": "Application",
+      "description": "Student bus pass application and review workflow state.",
+      "type": "object",
+      "properties": {
+        "applicationNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "enrollmentNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "studentCourse": { "type": "string", "maxLength": 80 },
+        "studentSemester": { "type": "string", "maxLength": 20 },
+        "routeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "routeName": { "type": "string", "maxLength": 120 },
+        "busNumber": { "type": "string", "maxLength": 30 },
+        "pickupStop": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "destinationStop": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "duration": { "type": "string", "enum": ["MONTHLY", "SEMESTER", "ANNUAL"] },
+        "requestedStartDate": { "type": "string", "maxLength": 20 },
+        "feeAmount": { "type": "number" },
+        "documentType": { "type": "string", "maxLength": 60 },
+        "documentFileName": { "type": "string", "maxLength": 160 },
+        "documentSizeKb": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "UNDER_REVIEW", "CORRECTION_REQUIRED", "APPROVED", "REJECTED", "CANCELLED"] },
+        "adminRemarks": { "type": "string", "maxLength": 500 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByEmail": { "type": "string", "maxLength": 160 },
+        "reviewedAt": { "type": "string", "maxLength": 40 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["applicationNumber", "studentUid", "studentName", "enrollmentNumber", "studentCourse", "studentSemester", "routeId", "routeName", "busNumber", "pickupStop", "destinationStop", "duration", "requestedStartDate", "feeAmount", "documentType", "documentFileName", "documentSizeKb", "status", "submittedAt", "updatedAt"]
+    },
+    "BusPass": {
+      "title": "BusPass",
+      "description": "Officially issued digital bus pass linked 1:1 to an approved application.",
+      "type": "object",
+      "properties": {
+        "passNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "applicationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "enrollmentNumber": { "type": "string", "maxLength": 40 },
+        "studentPhotoUrl": { "type": "string", "maxLength": 500 },
+        "routeId": { "type": "string", "maxLength": 128 },
+        "routeName": { "type": "string", "maxLength": 120 },
+        "busNumber": { "type": "string", "maxLength": 30 },
+        "pickupStop": { "type": "string", "maxLength": 120 },
+        "destinationStop": { "type": "string", "maxLength": 120 },
+        "issueDate": { "type": "string", "maxLength": 20 },
+        "validFrom": { "type": "string", "maxLength": 20 },
+        "validUntil": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["ACTIVE", "EXPIRED", "SUSPENDED", "REVOKED"] },
+        "verificationToken": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "issuedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["passNumber", "applicationId", "studentUid", "studentName", "enrollmentNumber", "routeId", "routeName", "busNumber", "pickupStop", "destinationStop", "issueDate", "validFrom", "validUntil", "status", "verificationToken", "issuedByUid", "createdAt", "updatedAt"]
+    },
+    "PassVerification": {
+      "title": "PassVerification",
+      "description": "Minimal public QR verification projection keyed by unguessable verification token.",
+      "type": "object",
+      "properties": {
+        "passNumber": { "type": "string", "maxLength": 40 },
+        "studentInitials": { "type": "string", "maxLength": 10 },
+        "enrollmentMasked": { "type": "string", "maxLength": 40 },
+        "busNumber": { "type": "string", "maxLength": 30 },
+        "routeName": { "type": "string", "maxLength": 120 },
+        "validFrom": { "type": "string", "maxLength": 20 },
+        "validUntil": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["ACTIVE", "EXPIRED", "SUSPENDED", "REVOKED"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["passNumber", "studentInitials", "enrollmentMasked", "busNumber", "routeName", "validFrom", "validUntil", "status", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User-scoped in-app workflow notification.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "notificationType": { "type": "string", "enum": ["REGISTRATION", "APPLICATION_SUBMITTED", "UNDER_REVIEW", "CORRECTION_REQUIRED", "APPROVED", "REJECTED", "PASS_ISSUED", "PASS_RENEWED", "PASS_SUSPENDED", "PASS_REVOKED", "EXPIRY_REMINDER"] },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "message", "notificationType", "isRead", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative action log.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "action": { "type": "string", "maxLength": 80 },
+        "entityType": { "type": "string", "maxLength": 40 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "action", "entityType", "entityId", "details", "createdAt"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "System-wide fee, duration, and document requirements configuration.",
+      "type": "object",
+      "properties": {
+        "monthlyFee": { "type": "number" },
+        "semesterFee": { "type": "number" },
+        "annualFee": { "type": "number" },
+        "maxUploadSizeMb": { "type": "number" },
+        "requiredDocumentTypes": { "type": "array" },
+        "expiryReminderDays": { "type": "number" },
+        "supportEmail": { "type": "string", "maxLength": 160 },
+        "supportPhone": { "type": "string", "maxLength": 30 },
+        "seeded": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["monthlyFee", "semesterFee", "annualFee", "maxUploadSizeMb", "requiredDocumentTypes", "expiryReminderDays", "supportEmail", "supportPhone", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User profile and role metadata keyed by Firebase Auth UID."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Admin role membership markers."
+    },
+    "/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Transportation staff records."
+    },
+    "/buses/{busId}": {
+      "schema": { "$ref": "#/entities/Bus" },
+      "description": "Public fleet bus schedules and capacities."
+    },
+    "/routes/{routeId}": {
+      "schema": { "$ref": "#/entities/Route" },
+      "description": "Bus routes and ordered stop timetables."
+    },
+    "/applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/Application" },
+      "description": "Bus pass applications submitted by students."
+    },
+    "/passes/{passId}": {
+      "schema": { "$ref": "#/entities/BusPass" },
+      "description": "Issued digital bus passes keyed 1:1 by applicationId."
+    },
+    "/pass_verifications/{token}": {
+      "schema": { "$ref": "#/entities/PassVerification" },
+      "description": "Minimal unguessable QR pass verification lookups."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "In-app notifications per user."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable administrative audit logs."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSettings" },
+      "description": "System configuration document (`public_config`)."
+    }
+  }
+}
