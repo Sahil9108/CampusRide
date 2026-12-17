@@ -9,6 +9,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { computeEffectivePassStatus, sanitizeImageUrl } from '../lib/cbpms-logic';
+import defaultAvatarImg from '../assets/images/default_student_avatar_1797446827978.jpg';
 import {
   cancelOwnApplication,
   markAllNotificationsRead,
@@ -201,7 +202,7 @@ export function MyDigitalPass({ passes }: { passes: BusPassRecord[] }) {
   const [avatarFailed, setAvatarFailed] = useState(false);
 
   const verifyUrl = activePass
-    ? `${window.location.origin}/?verify=${encodeURIComponent(activePass.verificationToken)}`
+    ? `${window.location.origin}${window.location.pathname}?verify=${encodeURIComponent(activePass.verificationToken)}`
     : '';
 
   useEffect(() => {
@@ -306,7 +307,7 @@ export function MyDigitalPass({ passes }: { passes: BusPassRecord[] }) {
             <div className="w-24 h-24 rounded-xl overflow-hidden border border-[#AAB4CC]/25 bg-[#151D35]">
               {!avatarFailed ? (
                 <img
-                  src={sanitizeImageUrl(activePass.studentPhotoUrl) || '/src/assets/images/default_student_avatar_1797446827978.jpg'}
+                  src={sanitizeImageUrl(activePass.studentPhotoUrl) || defaultAvatarImg}
                   alt={activePass.studentName}
                   referrerPolicy="no-referrer"
                   onError={() => setAvatarFailed(true)}

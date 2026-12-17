@@ -9,6 +9,8 @@ import {
   QrCode,
   ShieldCheck,
 } from 'lucide-react';
+import heroCampusImg from '../assets/images/hero_campus_transit_1797446826596.jpg';
+import aboutFleetImg from '../assets/images/about_fleet_hub_1797446827798.jpg';
 import type { RouteRecord, SystemSettingsRecord } from '../types/cbpms';
 
 interface PublicHomeProps {
@@ -101,7 +103,7 @@ export function PublicHome({
               <div className="h-full min-h-[280px] rounded-xl overflow-hidden border border-[#AAB4CC]/15 bg-[#10162B] relative">
                 {!heroImgFailed ? (
                   <img
-                    src="/src/assets/images/hero_campus_transit_1797446826596.jpg"
+                    src={heroCampusImg}
                     alt="Oriental University electric campus shuttle arriving at transit pavilion"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroImgFailed(true)}
@@ -254,7 +256,7 @@ export function PublicHome({
           <div className="lg:col-span-5 min-h-[260px] bg-[#151D35]">
             {!aboutImgFailed ? (
               <img
-                src="/src/assets/images/about_fleet_hub_1797446827798.jpg"
+                src={aboutFleetImg}
                 alt="University bus fleet parked at covered terminal bay"
                 referrerPolicy="no-referrer"
                 onError={() => setAboutImgFailed(true)}
