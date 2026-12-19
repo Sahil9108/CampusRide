@@ -51,7 +51,16 @@ export function AuthOnboardingView({
     try {
       await onGoogleSignIn();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sign-in could not be completed.';
+      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      let msg = err instanceof Error ? err.message : 'Sign-in could not be completed.';
+      if (code === 'auth/unauthorized-domain' || msg.includes('auth/unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        msg = `Domain "${host}" is not authorized for sign-in yet. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains.`;
+      } else if (code === 'auth/popup-blocked' || msg.includes('auth/popup-blocked')) {
+        msg = 'Sign-in popup was blocked by the browser. Please allow popups for this site and try again.';
+      } else if (code === 'auth/popup-closed-by-user' || msg.includes('auth/popup-closed-by-user')) {
+        msg = 'Sign-in window was closed before completing authentication.';
+      }
       setAuthError(msg);
       onNotify('error', msg);
     } finally {
