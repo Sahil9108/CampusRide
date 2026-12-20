@@ -235,4 +235,17 @@ export interface StaffAccessRequestRecord {
   updatedAt?: unknown;
 }
 
+export type HelpdeskInquiryStatus = 'OPEN' | 'RESOLVED';
 
+export interface HelpdeskInquiryRecord {
+  id: string;
+  name: string;
+  email: string;
+  message: string;
+  status: HelpdeskInquiryStatus;
+  userUid?: string;
+  adminNotes?: string;
+  reviewedByEmail?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}

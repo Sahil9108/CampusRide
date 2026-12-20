@@ -10,6 +10,7 @@ import {
   LogOut,
   MapPin,
   Menu,
+  MessageSquare,
   QrCode,
   Radio,
   Route as RouteIcon,
@@ -23,6 +24,7 @@ import { DEFAULT_SYSTEM_SETTINGS, resolvePostLoginAction } from './lib/cbpms-log
 import { SEED_BUSES, SEED_ROUTES } from './lib/seed-catalog';
 import {
   fetchAllApplications,
+  fetchAllHelpdeskInquiries,
   fetchAllPasses,
   fetchAllStaffAccessRequests,
   fetchAllStudents,
@@ -43,6 +45,7 @@ import type {
   AuditLogRecord,
   BusPassRecord,
   BusRecord,
+  HelpdeskInquiryRecord,
   NotificationRecord,
   RouteRecord,
   StaffAccessRequestRecord,
@@ -73,6 +76,7 @@ import {
   AdminStudentsView,
 } from './components/AdminPassesReportsSettings';
 import { LiveBusTrackingView } from './components/LiveBusTracking';
+import { AdminHelpdeskView } from './components/AdminHelpdeskView';
 
 type ViewKey =
   | 'home'
@@ -96,6 +100,7 @@ type ViewKey =
   | 'admin-passes'
   | 'admin-students'
   | 'admin-reports'
+  | 'admin-helpdesk'
   | 'admin-settings';
 
 function getDefaultViewForRole(role: UserRole): ViewKey {
@@ -132,6 +137,7 @@ export default function App() {
   const [allPasses, setAllPasses] = useState<BusPassRecord[]>([]);
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
   const [staffRequests, setStaffRequests] = useState<StaffAccessRequestRecord[]>([]);
+  const [helpdeskInquiries, setHelpdeskInquiries] = useState<HelpdeskInquiryRecord[]>([]);
   const [ownStaffRecord, setOwnStaffRecord] = useState<StaffMember | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
 
@@ -196,13 +202,14 @@ export default function App() {
         }
 
         if (role === 'ADMIN') {
-          const [stus, apps, passes, staffList, staffReqs, logs] = await Promise.all([
+          const [stus, apps, passes, staffList, staffReqs, logs, inquiries] = await Promise.all([
             fetchAllStudents(),
             fetchAllApplications(),
             fetchAllPasses(),
             fetchStaffMembers(),
             fetchAllStaffAccessRequests(),
             fetchAuditLogs(),
+            fetchAllHelpdeskInquiries(),
           ]);
           setAllStudents(stus);
           setAllApps(apps);
@@ -210,6 +217,7 @@ export default function App() {
           setStaffMembers(staffList);
           setStaffRequests(staffReqs);
           setAuditLogs(logs);
+          setHelpdeskInquiries(inquiries);
         }
       } catch (err) {
         console.error('Error loading role data:', err);
@@ -364,6 +372,7 @@ export default function App() {
   ];
 
   const pendingStaffReqCount = staffRequests.filter((r) => r.status === 'PENDING').length;
+  const openInquiryCount = helpdeskInquiries.filter((i) => i.status === 'OPEN').length;
 
   const adminNavItems: { view: ViewKey; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
     { view: 'admin-dashboard', label: 'Admin Dashboard', Icon: LayoutDashboard },
@@ -373,6 +382,11 @@ export default function App() {
     { view: 'admin-buses', label: 'Manage Buses', Icon: Bus },
     { view: 'admin-routes', label: 'Routes & Stops', Icon: RouteIcon },
     { view: 'admin-students', label: 'Students', Icon: Users },
+    {
+      view: 'admin-helpdesk',
+      label: `Helpdesk Queries${openInquiryCount ? ` (${openInquiryCount})` : ''}`,
+      Icon: MessageSquare,
+    },
     { view: 'admin-reports', label: 'Reports & CSV', Icon: FileCheck2 },
     {
       view: 'admin-settings',
@@ -810,6 +824,14 @@ export default function App() {
                   passes={allPasses}
                 />
               )}
+              {view === 'admin-helpdesk' && (
+                <AdminHelpdeskView
+                  account={account}
+                  inquiries={helpdeskInquiries}
+                  onRefreshAll={refreshAllData}
+                  onNotify={pushToast}
+                />
+              )}
               {view === 'admin-settings' && (
                 <AdminSettingsView
                   account={account}
@@ -832,6 +854,7 @@ export default function App() {
                 routes={routes}
                 settings={settings}
                 isAuthenticated={Boolean(account)}
+                currentUserUid={firebaseUser?.uid}
                 onNavigate={navigateTo}
                 onOpenLogin={(mode) => {
                   updateLoginMode(mode);

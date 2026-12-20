@@ -11,12 +11,14 @@ import {
 } from 'lucide-react';
 import heroCampusImg from '../assets/images/hero_campus_transit_1797446826596.jpg';
 import aboutFleetImg from '../assets/images/about_fleet_hub_1797446827798.jpg';
+import { submitHelpdeskInquiry } from '../services/firestore-service';
 import type { RouteRecord, SystemSettingsRecord } from '../types/cbpms';
 
 interface PublicHomeProps {
   routes: RouteRecord[];
   settings: SystemSettingsRecord;
   isAuthenticated: boolean;
+  currentUserUid?: string;
   onNavigate: (view: string) => void;
   onOpenLogin?: (mode: 'STUDENT' | 'STAFF') => void;
   onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
@@ -26,6 +28,7 @@ export function PublicHome({
   routes,
   settings,
   isAuthenticated,
+  currentUserUid,
   onNavigate,
   onOpenLogin,
   onNotify,
@@ -35,12 +38,13 @@ export function PublicHome({
   const [contactName, setContactName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [contactMessage, setContactMessage] = useState('');
+  const [contactSending, setContactSending] = useState(false);
   const [contactSent, setContactSent] = useState(false);
   const [contactError, setContactError] = useState('');
 
   const activeRoutes = routes.filter((r) => r.status === 'ACTIVE');
 
-  function handleContactSubmit(e: React.FormEvent) {
+  async function handleContactSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (contactName.trim().length < 2) {
       setContactError('Enter your full name.');
@@ -55,11 +59,27 @@ export function PublicHome({
       return;
     }
     setContactError('');
-    setContactSent(true);
-    setContactName('');
-    setContactEmail('');
-    setContactMessage('');
-    onNotify('success', 'Your transport desk inquiry has been recorded.');
+    setContactSent(false);
+    setContactSending(true);
+    try {
+      await submitHelpdeskInquiry({
+        name: contactName,
+        email: contactEmail,
+        message: contactMessage,
+        userUid: currentUserUid,
+      });
+      setContactSent(true);
+      setContactName('');
+      setContactEmail('');
+      setContactMessage('');
+      onNotify('success', 'Your transport desk inquiry has been saved for admin review.');
+    } catch {
+      const msg = 'Unable to submit your inquiry right now. Please try again.';
+      setContactError(msg);
+      onNotify('error', msg);
+    } finally {
+      setContactSending(false);
+    }
   }
 
   return (
@@ -404,9 +424,10 @@ export function PublicHome({
             <div className="flex justify-end">
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-lg bg-[#3B82F6] text-white text-sm font-semibold hover:bg-[#2563EB] transition-colors whitespace-nowrap"
+                disabled={contactSending}
+                className="px-5 py-2.5 rounded-lg bg-[#3B82F6] text-white text-sm font-semibold hover:bg-[#2563EB] disabled:opacity-60 transition-colors whitespace-nowrap"
               >
-                Send Inquiry
+                {contactSending ? 'Sending...' : 'Send Inquiry'}
               </button>
             </div>
           </form>

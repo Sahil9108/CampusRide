@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -32,6 +33,8 @@ import type {
   BusLocationRecord,
   BusPassRecord,
   BusRecord,
+  HelpdeskInquiryRecord,
+  HelpdeskInquiryStatus,
   NotificationRecord,
   NotificationType,
   PassDuration,
@@ -1084,4 +1087,88 @@ export async function rejectStaffAccessRequest(
   }
 }
 
+export async function submitHelpdeskInquiry(input: {
+  name: string;
+  email: string;
+  message: string;
+  userUid?: string;
+}): Promise<void> {
+  const id = makeDocId('inq');
+  const path = `helpdesk_inquiries/${id}`;
+  try {
+    const payload: Record<string, unknown> = {
+      name: input.name.trim().slice(0, 120),
+      email: input.email.trim().slice(0, 160),
+      message: input.message.trim().slice(0, 1000),
+      status: 'OPEN',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (input.userUid) {
+      payload.userUid = input.userUid;
+    }
+    await setDoc(doc(db, 'helpdesk_inquiries', id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
 
+export async function fetchAllHelpdeskInquiries(): Promise<HelpdeskInquiryRecord[]> {
+  const path = 'helpdesk_inquiries';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(200));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as HelpdeskInquiryRecord);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function updateHelpdeskInquiryStatus(
+  inquiryId: string,
+  status: HelpdeskInquiryStatus,
+  adminNotes: string,
+  actorUid: string,
+  actorEmail: string,
+): Promise<void> {
+  const path = `helpdesk_inquiries/${inquiryId}`;
+  try {
+    await updateDoc(doc(db, 'helpdesk_inquiries', inquiryId), {
+      status,
+      adminNotes: adminNotes.trim().slice(0, 500),
+      reviewedByEmail: actorEmail,
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(
+      actorUid,
+      actorEmail,
+      status === 'RESOLVED' ? 'RESOLVE_INQUIRY' : 'REOPEN_INQUIRY',
+      'HelpdeskInquiry',
+      inquiryId,
+      `Marked helpdesk inquiry ${inquiryId} as ${status}.`,
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteHelpdeskInquiry(
+  inquiryId: string,
+  actorUid: string,
+  actorEmail: string,
+): Promise<void> {
+  const path = `helpdesk_inquiries/${inquiryId}`;
+  try {
+    await deleteDoc(doc(db, 'helpdesk_inquiries', inquiryId));
+    await writeAuditLog(
+      actorUid,
+      actorEmail,
+      'DELETE_INQUIRY',
+      'HelpdeskInquiry',
+      inquiryId,
+      `Deleted helpdesk inquiry ${inquiryId}.`,
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

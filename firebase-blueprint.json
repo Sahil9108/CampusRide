@@ -241,6 +241,23 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "fullName", "phoneNumber", "requestedBusNumber", "status", "createdAt", "updatedAt"]
+    },
+    "HelpdeskInquiry": {
+      "title": "HelpdeskInquiry",
+      "description": "Transport office helpdesk inquiry submitted from the homepage and managed by admins.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "message": { "type": "string", "minLength": 10, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["OPEN", "RESOLVED"] },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "adminNotes": { "type": "string", "maxLength": 500 },
+        "reviewedByEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "email", "message", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -295,6 +312,10 @@
     "/staff_requests/{requestId}": {
       "schema": { "$ref": "#/entities/StaffAccessRequest" },
       "description": "Self-service driver and conductor staff authorization requests reviewed by admins."
+    },
+    "/helpdesk_inquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/HelpdeskInquiry" },
+      "description": "Public helpdesk inquiries reviewed and resolved by administrators."
     }
   }
 }
