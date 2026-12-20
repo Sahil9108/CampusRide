@@ -326,6 +326,27 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidStaffRequest(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'fullName', 'phoneNumber', 'requestedBusNumber',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'fullName', 'phoneNumber', 'requestedBusNumber',
+          'status', 'adminRemarks', 'reviewedByEmail', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+        data.phoneNumber is string && data.phoneNumber.size() >= 7 && data.phoneNumber.size() <= 20 &&
+        data.requestedBusNumber is string && data.requestedBusNumber.size() >= 1 && data.requestedBusNumber.size() <= 30 &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        (!('adminRemarks' in data) || (data.adminRemarks is string && data.adminRemarks.size() <= 500)) &&
+        (!('reviewedByEmail' in data) || (data.reviewedByEmail is string && data.reviewedByEmail.size() <= 160)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 4. Collection Rules
     match /test/connection {
       allow get: if true;
@@ -341,7 +362,10 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
-          (isOwner(userId) && incoming().role == 'STUDENT' && incoming().isActive == true && incoming().termsAccepted == true) ||
+          (isOwner(userId) && incoming().isActive == true && incoming().termsAccepted == true && (
+            incoming().role == 'STUDENT' ||
+            (incoming().role == 'STAFF' && isStaff())
+          )) ||
           isAdmin()
         );
       allow update: if isValidId(userId) && isVerifiedUser() &&
@@ -550,6 +574,37 @@ service cloud.firestore {
         incoming().busNumber == get(/databases/$(database)/documents/buses/$(busId)).data.busNumber &&
         (isAdmin() || isStaffAssignedToBus(incoming().busNumber));
       allow delete: if false;
+    }
+
+    match /staff_requests/{requestId} {
+      allow get: if isValidId(requestId) && (isOwner(requestId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(requestId) && isVerifiedUser() &&
+        isOwner(requestId) &&
+        isValidStaffRequest(incoming()) &&
+        incoming().uid == requestId &&
+        incoming().email == request.auth.token.email &&
+        incoming().status == 'PENDING' &&
+        !('adminRemarks' in incoming()) &&
+        !('reviewedByEmail' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId) && isVerifiedUser() &&
+        isValidStaffRequest(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() &&
+            incoming().status in ['APPROVED', 'REJECTED'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminRemarks', 'reviewedByEmail', 'updatedAt'])) ||
+          (isOwner(requestId) &&
+            existing().status == 'REJECTED' &&
+            incoming().status == 'PENDING' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phoneNumber', 'requestedBusNumber', 'status', 'updatedAt']))
+        );
+      allow delete: if isValidId(requestId) && isAdmin();
     }
   }
 }

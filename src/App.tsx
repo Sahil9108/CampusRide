@@ -24,6 +24,7 @@ import { SEED_BUSES, SEED_ROUTES } from './lib/seed-catalog';
 import {
   fetchAllApplications,
   fetchAllPasses,
+  fetchAllStaffAccessRequests,
   fetchAllStudents,
   fetchAuditLogs,
   fetchBuses,
@@ -44,6 +45,7 @@ import type {
   BusRecord,
   NotificationRecord,
   RouteRecord,
+  StaffAccessRequestRecord,
   StaffMember,
   SystemSettingsRecord,
   UserAccount,
@@ -128,6 +130,7 @@ export default function App() {
   const [allApps, setAllApps] = useState<ApplicationRecord[]>([]);
   const [allPasses, setAllPasses] = useState<BusPassRecord[]>([]);
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
+  const [staffRequests, setStaffRequests] = useState<StaffAccessRequestRecord[]>([]);
   const [ownStaffRecord, setOwnStaffRecord] = useState<StaffMember | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
 
@@ -190,17 +193,19 @@ export default function App() {
         }
 
         if (role === 'ADMIN') {
-          const [stus, apps, passes, staffList, logs] = await Promise.all([
+          const [stus, apps, passes, staffList, staffReqs, logs] = await Promise.all([
             fetchAllStudents(),
             fetchAllApplications(),
             fetchAllPasses(),
             fetchStaffMembers(),
+            fetchAllStaffAccessRequests(),
             fetchAuditLogs(),
           ]);
           setAllStudents(stus);
           setAllApps(apps);
           setAllPasses(passes);
           setStaffMembers(staffList);
+          setStaffRequests(staffReqs);
           setAuditLogs(logs);
         }
       } catch (err) {
@@ -355,6 +360,8 @@ export default function App() {
     { view: 'profile', label: 'My Profile', Icon: UserIcon },
   ];
 
+  const pendingStaffReqCount = staffRequests.filter((r) => r.status === 'PENDING').length;
+
   const adminNavItems: { view: ViewKey; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
     { view: 'admin-dashboard', label: 'Admin Dashboard', Icon: LayoutDashboard },
     { view: 'admin-tracking', label: 'Live Fleet Map', Icon: MapPin },
@@ -364,7 +371,11 @@ export default function App() {
     { view: 'admin-routes', label: 'Routes & Stops', Icon: RouteIcon },
     { view: 'admin-students', label: 'Students', Icon: Users },
     { view: 'admin-reports', label: 'Reports & CSV', Icon: FileCheck2 },
-    { view: 'admin-settings', label: 'Settings & Logs', Icon: Settings },
+    {
+      view: 'admin-settings',
+      label: `Settings & Logs${pendingStaffReqCount ? ` (${pendingStaffReqCount})` : ''}`,
+      Icon: Settings,
+    },
     { view: 'verify', label: 'Verify QR Pass', Icon: QrCode },
   ];
 
@@ -796,6 +807,7 @@ export default function App() {
                   account={account}
                   settings={settings}
                   staff={staffMembers}
+                  staffRequests={staffRequests}
                   registeredUsers={allStudents}
                   buses={buses}
                   auditLogs={auditLogs}
@@ -843,6 +855,7 @@ export default function App() {
                 firebaseUser={firebaseUser}
                 effectiveRole={effectiveRole}
                 hasExistingProfile={Boolean(account)}
+                buses={buses}
                 loginMode={loginMode}
                 onLoginModeChange={updateLoginMode}
                 onGoogleSignIn={async (mode) => {
@@ -857,6 +870,13 @@ export default function App() {
                   updateLoginMode('STUDENT');
                   if (account) {
                     setView('student-dashboard');
+                  }
+                }}
+                onRoleReverified={async (nextRole) => {
+                  setEffectiveRole(nextRole);
+                  if (account) {
+                    await loadRoleData(account, nextRole);
+                    setView(getDefaultViewForRole(nextRole));
                   }
                 }}
                 onProfileCreated={async (created) => {

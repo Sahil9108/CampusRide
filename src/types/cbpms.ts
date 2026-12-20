@@ -220,3 +220,19 @@ export interface BusLocationRecord {
   updatedAt?: unknown;
 }
 
+export type StaffRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface StaffAccessRequestRecord {
+  uid: string;
+  email: string;
+  fullName: string;
+  phoneNumber: string;
+  requestedBusNumber: string;
+  status: StaffRequestStatus;
+  adminRemarks?: string;
+  reviewedByEmail?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+

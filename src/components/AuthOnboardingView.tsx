@@ -1,28 +1,41 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  Check,
-  Copy,
+  CheckCircle2,
+  Clock,
   GraduationCap,
   LockKeyhole,
   LogOut,
   Radio,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { validateStudentOnboarding } from '../lib/cbpms-logic';
-import { createUserAccount, resolveUserRole } from '../services/firestore-service';
-import type { UserAccount, UserRole } from '../types/cbpms';
+import {
+  createUserAccount,
+  fetchOwnStaffAccessRequest,
+  resolveUserRole,
+  submitStaffAccessRequest,
+} from '../services/firestore-service';
+import type {
+  BusRecord,
+  StaffAccessRequestRecord,
+  UserAccount,
+  UserRole,
+} from '../types/cbpms';
 
 interface AuthOnboardingViewProps {
   firebaseUser: User | null;
   effectiveRole: UserRole;
   hasExistingProfile: boolean;
+  buses: BusRecord[];
   loginMode: 'STUDENT' | 'STAFF';
   onLoginModeChange: (mode: 'STUDENT' | 'STAFF') => void;
   onGoogleSignIn: (mode: 'STUDENT' | 'STAFF') => Promise<void>;
   onSignOut: () => Promise<void>;
   onContinueAsStudent: () => void;
+  onRoleReverified: (nextRole: UserRole) => Promise<void>;
   onProfileCreated: (account: UserAccount) => void;
   onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
 }
@@ -46,17 +59,18 @@ export function AuthOnboardingView({
   firebaseUser,
   effectiveRole,
   hasExistingProfile,
+  buses,
   loginMode,
   onLoginModeChange,
   onGoogleSignIn,
   onSignOut,
   onContinueAsStudent,
+  onRoleReverified,
   onProfileCreated,
   onNotify,
 }: AuthOnboardingViewProps) {
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
-  const [copiedUid, setCopiedUid] = useState(false);
 
   const [fullName, setFullName] = useState(firebaseUser?.displayName ?? '');
   const [enrollmentNumber, setEnrollmentNumber] = useState('');
@@ -67,6 +81,43 @@ export function AuthOnboardingView({
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+
+  // Self-service staff access request state (for brand-new drivers/conductors)
+  const [staffRequest, setStaffRequest] = useState<StaffAccessRequestRecord | null>(null);
+  const [loadingRequest, setLoadingRequest] = useState(false);
+  const [reqBusNumber, setReqBusNumber] = useState(buses[0]?.busNumber ?? 'OU-BUS-01');
+  const [reqError, setReqError] = useState('');
+  const [submittingReq, setSubmittingReq] = useState(false);
+  const [checkingStatus, setCheckingStatus] = useState(false);
+
+  useEffect(() => {
+    if (firebaseUser?.displayName && !fullName) {
+      setFullName(firebaseUser.displayName);
+    }
+  }, [firebaseUser?.displayName, fullName]);
+
+  useEffect(() => {
+    if (buses.length > 0 && !buses.some((b) => b.busNumber === reqBusNumber)) {
+      setReqBusNumber(buses[0].busNumber);
+    }
+  }, [buses, reqBusNumber]);
+
+  useEffect(() => {
+    let active = true;
+    if (firebaseUser && loginMode === 'STAFF' && effectiveRole === 'STUDENT' && !hasExistingProfile) {
+      setLoadingRequest(true);
+      void fetchOwnStaffAccessRequest(firebaseUser.uid)
+        .then((rec) => {
+          if (active) setStaffRequest(rec);
+        })
+        .finally(() => {
+          if (active) setLoadingRequest(false);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [firebaseUser, loginMode, effectiveRole, hasExistingProfile]);
 
   async function handleSignInClick(mode: 'STUDENT' | 'STAFF') {
     onLoginModeChange(mode);
@@ -92,15 +143,65 @@ export function AuthOnboardingView({
     }
   }
 
-  async function handleCopyUid() {
-    if (!firebaseUser) return;
+  async function handleSubmitStaffRequest(e: React.FormEvent) {
+    e.preventDefault();
+    if (!firebaseUser || !firebaseUser.email) return;
+
+    const cleanName = fullName.trim();
+    const cleanPhone = phoneNumber.trim();
+    const cleanBus = reqBusNumber.trim() || 'OU-BUS-01';
+
+    if (cleanName.length < 2) {
+      setReqError('Enter your full name (at least 2 characters).');
+      return;
+    }
+    if (!/^[+\d][\d\s\-]{6,18}$/.test(cleanPhone)) {
+      setReqError('Enter a valid mobile number so the transport admin can verify you.');
+      return;
+    }
+
+    setReqError('');
+    setSubmittingReq(true);
     try {
-      await navigator.clipboard.writeText(firebaseUser.uid);
-      setCopiedUid(true);
-      onNotify('success', 'User UID copied. Send it to an administrator to authorize staff access.');
-      setTimeout(() => setCopiedUid(false), 2000);
+      const saved = await submitStaffAccessRequest({
+        uid: firebaseUser.uid,
+        email: firebaseUser.email,
+        fullName: cleanName,
+        phoneNumber: cleanPhone,
+        requestedBusNumber: cleanBus,
+      });
+      setStaffRequest(saved);
+      onNotify('success', 'Staff access request submitted! An administrator will approve it shortly.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to submit staff access request.';
+      setReqError(msg);
+      onNotify('error', msg);
+    } finally {
+      setSubmittingReq(false);
+    }
+  }
+
+  async function handleCheckApprovalStatus() {
+    if (!firebaseUser) return;
+    setCheckingStatus(true);
+    try {
+      const nextRole = await resolveUserRole(firebaseUser.uid, firebaseUser.email);
+      if (nextRole === 'STAFF' || nextRole === 'ADMIN') {
+        onNotify('success', 'Staff access approved! Completing your setup...');
+        await onRoleReverified(nextRole);
+        return;
+      }
+      const latest = await fetchOwnStaffAccessRequest(firebaseUser.uid);
+      setStaffRequest(latest);
+      if (latest?.status === 'REJECTED') {
+        onNotify('error', 'Your staff access request was not approved.');
+      } else {
+        onNotify('info', 'Still waiting for administrator approval.');
+      }
     } catch {
-      onNotify('info', 'Select and copy the UID manually.');
+      onNotify('error', 'Unable to check approval status right now.');
+    } finally {
+      setCheckingStatus(false);
     }
   }
 
@@ -178,7 +279,6 @@ export function AuthOnboardingView({
             </p>
           </div>
 
-          {/* Student vs Staff Selection Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="tablist" aria-label="Login account type">
             <button
               type="button"
@@ -222,12 +322,11 @@ export function AuthOnboardingView({
                 <span className="font-display text-sm font-semibold text-white">Staff Login</span>
               </div>
               <p className="text-xs text-[#AAB4CC] leading-relaxed">
-                Authorized drivers &amp; conductors: share live bus GPS and verify QR passes.
+                Drivers &amp; conductors: request staff access, share live bus GPS, and verify passes.
               </p>
             </button>
           </div>
 
-          {/* Active Login Action Panel */}
           <div className="rounded-xl border border-[#AAB4CC]/15 bg-[#080B18]/60 p-5 space-y-4">
             <div className="space-y-1">
               <h2 className="font-display text-base font-semibold text-white">
@@ -235,7 +334,7 @@ export function AuthOnboardingView({
               </h2>
               <p className="text-xs text-[#AAB4CC]">
                 {isStaff
-                  ? 'Only administrator-authorized staff accounts can broadcast bus GPS locations. Student accounts cannot share location.'
+                  ? 'New drivers and conductors can submit a quick access request right after signing in. Only approved staff accounts can broadcast bus GPS.'
                   : 'Student IDs can track live buses, apply for passes, and download QR passes. Location sharing is disabled for student accounts.'}
               </p>
             </div>
@@ -266,7 +365,7 @@ export function AuthOnboardingView({
           <div className="border-t border-[#AAB4CC]/10 pt-4 flex items-start gap-2.5 text-xs text-[#AAB4CC]">
             <ShieldCheck className="w-4 h-4 text-[#22C55E] shrink-0 mt-0.5" />
             <span>
-              Role permissions are verified on the server by Firebase Authentication and Firestore security rules. Selecting Staff Login never grants staff permissions to student accounts.
+              Role permissions are verified on the server by Firebase Authentication and Firestore security rules. Student accounts can never share bus GPS locations.
             </span>
           </div>
         </div>
@@ -274,8 +373,8 @@ export function AuthOnboardingView({
     );
   }
 
-  // Authenticated, picked Staff Login, but backend role is STUDENT (unauthorized for GPS sharing)
-  if (loginMode === 'STAFF' && effectiveRole === 'STUDENT') {
+  // Case 1: Existing STUDENT account clicked Staff Login -> strictly blocked from staff GPS sharing
+  if (loginMode === 'STAFF' && effectiveRole === 'STUDENT' && hasExistingProfile) {
     return (
       <div className="max-w-xl mx-auto px-4 py-14">
         <div className="bg-[#10162B] border border-[#EF4444]/40 rounded-xl p-6 sm:p-8 space-y-5">
@@ -283,30 +382,11 @@ export function AuthOnboardingView({
             <ShieldAlert className="w-6 h-6 text-[#EF4444] shrink-0 mt-0.5" />
             <div className="space-y-1.5">
               <h1 className="font-display text-xl font-bold text-white">
-                Staff Access Not Authorized
+                Student Accounts Cannot Share Location
               </h1>
               <p className="text-sm text-[#AAB4CC] leading-relaxed">
-                You signed in as <span className="text-white font-medium">{firebaseUser.email}</span>, which is registered as a student or standard account. Only authorized transportation staff can share live bus GPS locations.
+                <span className="text-white font-medium">{firebaseUser.email}</span> is registered as a Student account. Only authorized transportation staff accounts can access GPS broadcasting.
               </p>
-            </div>
-          </div>
-
-          <div className="bg-[#080B18] border border-[#AAB4CC]/15 rounded-lg p-4 space-y-2">
-            <p className="text-xs text-[#AAB4CC]">
-              If you are a driver or conductor, share this User ID with a CampusRide administrator so they can authorize you under <strong className="text-white">Admin Portal → Settings &amp; Logs</strong>:
-            </p>
-            <div className="flex items-center justify-between gap-2 bg-[#10162B] border border-[#AAB4CC]/15 rounded-lg px-3 py-2">
-              <code className="font-mono-tabular text-xs text-[#00E5FF] truncate">
-                {firebaseUser.uid}
-              </code>
-              <button
-                type="button"
-                onClick={() => void handleCopyUid()}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-white hover:text-[#00E5FF] shrink-0"
-              >
-                {copiedUid ? <Check className="w-3.5 h-3.5 text-[#22C55E]" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedUid ? 'Copied' : 'Copy UID'}</span>
-              </button>
             </div>
           </div>
 
@@ -316,7 +396,7 @@ export function AuthOnboardingView({
               onClick={onContinueAsStudent}
               className="flex-1 px-5 py-2.5 rounded-lg bg-[#00E5FF] text-[#080B18] font-semibold text-sm hover:bg-[#38EDFF] transition-colors"
             >
-              {hasExistingProfile ? 'Continue to Student Portal' : 'Continue as Student'}
+              Go to Student Portal
             </button>
             <button
               type="button"
@@ -324,10 +404,190 @@ export function AuthOnboardingView({
               className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg border border-[#AAB4CC]/25 text-white text-sm font-medium hover:border-[#00E5FF] transition-colors"
             >
               <LogOut className="w-4 h-4" />
-              <span>Switch Account</span>
+              <span>Switch to Staff Account</span>
             </button>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  // Case 2: Brand-new driver/conductor clicked Staff Login -> Self-service Staff Account Request flow
+  if (loginMode === 'STAFF' && effectiveRole === 'STUDENT' && !hasExistingProfile) {
+    if (loadingRequest) {
+      return (
+        <div className="max-w-xl mx-auto px-4 py-14 text-center text-sm text-[#AAB4CC]">
+          Checking staff account status...
+        </div>
+      );
+    }
+
+    if (staffRequest?.status === 'PENDING') {
+      return (
+        <div className="max-w-xl mx-auto px-4 py-14">
+          <div className="bg-[#10162B] border border-[#00E5FF]/35 rounded-xl p-6 sm:p-8 space-y-5">
+            <div className="flex items-start gap-3">
+              <Clock className="w-6 h-6 text-[#00E5FF] shrink-0 mt-0.5" />
+              <div className="space-y-1.5">
+                <h1 className="font-display text-xl font-bold text-white">
+                  Staff Request Sent — Awaiting Approval
+                </h1>
+                <p className="text-sm text-[#AAB4CC] leading-relaxed">
+                  Your request for <span className="text-white font-medium">{staffRequest.email}</span> is now visible to the administrator in <strong className="text-white">Admin Portal → Settings &amp; Logs</strong>. Once approved, tap Check Status below to start sharing bus GPS.
+                </p>
+              </div>
+            </div>
+
+            <dl className="grid grid-cols-2 gap-3 bg-[#080B18] border border-[#AAB4CC]/15 rounded-lg p-4 text-xs">
+              <div>
+                <dt className="text-[#AAB4CC]">Name</dt>
+                <dd className="text-white font-medium mt-0.5">{staffRequest.fullName}</dd>
+              </div>
+              <div>
+                <dt className="text-[#AAB4CC]">Requested Bus</dt>
+                <dd className="font-mono-tabular text-[#00E5FF] mt-0.5">{staffRequest.requestedBusNumber}</dd>
+              </div>
+              <div>
+                <dt className="text-[#AAB4CC]">Mobile</dt>
+                <dd className="font-mono-tabular text-white mt-0.5">{staffRequest.phoneNumber}</dd>
+              </div>
+              <div>
+                <dt className="text-[#AAB4CC]">Status</dt>
+                <dd className="font-mono-tabular text-[#F59E0B] font-semibold mt-0.5">PENDING</dd>
+              </div>
+            </dl>
+
+            <div className="flex flex-col sm:flex-row gap-3">
+              <button
+                type="button"
+                disabled={checkingStatus}
+                onClick={() => void handleCheckApprovalStatus()}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#00E5FF] text-[#080B18] font-semibold text-sm hover:bg-[#38EDFF] disabled:opacity-60 transition-colors"
+              >
+                <RefreshCw className={`w-4 h-4 ${checkingStatus ? 'animate-spin' : ''}`} />
+                <span>{checkingStatus ? 'Checking...' : 'Check Approval Status'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void onSignOut()}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg border border-[#AAB4CC]/25 text-white text-sm font-medium hover:border-[#00E5FF] transition-colors"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Switch Account</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="max-w-xl mx-auto px-4 py-12">
+        <form
+          onSubmit={(e) => void handleSubmitStaffRequest(e)}
+          className="bg-[#10162B] border border-[#AAB4CC]/15 rounded-xl p-6 sm:p-8 space-y-5"
+          noValidate
+        >
+          <div className="space-y-1.5 border-b border-[#AAB4CC]/10 pb-4">
+            <p className="text-xs font-medium text-[#22C55E]">New Staff Account Setup</p>
+            <h1 className="font-display text-2xl font-bold text-white">
+              Request Transportation Staff Access
+            </h1>
+            <p className="text-xs text-[#AAB4CC]">
+              Signed in as <span className="text-white">{firebaseUser.email}</span>. Submit your details below for one-click admin approval—no User ID copying needed.
+            </p>
+          </div>
+
+          {staffRequest?.status === 'REJECTED' && (
+            <div className="rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 p-3 text-xs text-[#FCA5A5]">
+              Previous request declined: {staffRequest.adminRemarks || 'Not verified as transportation staff.'} You may update your details and resubmit below.
+            </div>
+          )}
+
+          <div className="space-y-4">
+            <div>
+              <label htmlFor="staff-req-name" className="block text-xs font-medium text-[#AAB4CC] mb-1.5">
+                Full Name
+              </label>
+              <input
+                id="staff-req-name"
+                type="text"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="e.g. Rajesh Choudhary"
+                className="w-full rounded-lg bg-[#080B18] border border-[#AAB4CC]/20 px-3.5 py-2.5 text-sm text-white focus:border-[#00E5FF]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="staff-req-phone" className="block text-xs font-medium text-[#AAB4CC] mb-1.5">
+                Mobile Number
+              </label>
+              <input
+                id="staff-req-phone"
+                type="tel"
+                value={phoneNumber}
+                onChange={(e) => setPhoneNumber(e.target.value)}
+                placeholder="e.g. 9876543210"
+                className="w-full rounded-lg bg-[#080B18] border border-[#AAB4CC]/20 px-3.5 py-2.5 text-sm font-mono-tabular text-white focus:border-[#00E5FF]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="staff-req-bus" className="block text-xs font-medium text-[#AAB4CC] mb-1.5">
+                Assigned Bus Number
+              </label>
+              <select
+                id="staff-req-bus"
+                value={reqBusNumber}
+                onChange={(e) => setReqBusNumber(e.target.value)}
+                className="w-full rounded-lg bg-[#080B18] border border-[#AAB4CC]/20 px-3.5 py-2.5 text-sm font-mono-tabular text-white focus:border-[#00E5FF]"
+              >
+                {buses.length > 0 ? (
+                  buses.map((b) => (
+                    <option key={b.id} value={b.busNumber}>
+                      {b.busNumber} · {b.registrationNumber}
+                    </option>
+                  ))
+                ) : (
+                  <option value="OU-BUS-01">OU-BUS-01</option>
+                )}
+              </select>
+            </div>
+          </div>
+
+          {reqError && (
+            <p className="text-xs text-[#EF4444]" role="alert">
+              {reqError}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={submittingReq}
+            className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#00E5FF] text-[#080B18] font-semibold text-sm hover:bg-[#38EDFF] disabled:opacity-60 transition-colors"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            <span>{submittingReq ? 'Submitting Request...' : 'Submit Staff Access Request'}</span>
+          </button>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#AAB4CC]/10 text-xs">
+            <button
+              type="button"
+              onClick={onContinueAsStudent}
+              className="text-[#AAB4CC] hover:text-white underline underline-offset-4"
+            >
+              I am a student instead
+            </button>
+            <button
+              type="button"
+              onClick={() => void onSignOut()}
+              className="text-[#AAB4CC] hover:text-white underline underline-offset-4"
+            >
+              Switch Google Account
+            </button>
+          </div>
+        </form>
       </div>
     );
   }

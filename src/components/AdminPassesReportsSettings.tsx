@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { Download, Printer, Search } from 'lucide-react';
 import { buildApplicationsCsv, computeEffectivePassStatus } from '../lib/cbpms-logic';
 import {
+  approveStaffAccessRequest,
+  rejectStaffAccessRequest,
   saveStaffMember,
   toggleUserActiveStatus,
   updatePassLifecycle,
@@ -13,6 +15,7 @@ import type {
   BusPassRecord,
   BusRecord,
   RouteRecord,
+  StaffAccessRequestRecord,
   StaffMember,
   SystemSettingsRecord,
   UserAccount,
@@ -495,6 +498,7 @@ export function AdminSettingsView({
   account,
   settings,
   staff,
+  staffRequests = [],
   registeredUsers = [],
   buses = [],
   auditLogs,
@@ -504,6 +508,7 @@ export function AdminSettingsView({
   account: UserAccount;
   settings: SystemSettingsRecord;
   staff: StaffMember[];
+  staffRequests?: StaffAccessRequestRecord[];
   registeredUsers?: UserAccount[];
   buses?: BusRecord[];
   auditLogs: AuditLogRecord[];
@@ -524,6 +529,10 @@ export function AdminSettingsView({
   const [staffName, setStaffName] = useState('');
   const [staffBuses, setStaffBuses] = useState('OU-BUS-01');
   const [savingStaff, setSavingStaff] = useState(false);
+  const [requestBusDrafts, setRequestBusDrafts] = useState<Record<string, string>>({});
+  const [processingReqUid, setProcessingReqUid] = useState<string | null>(null);
+
+  const pendingStaffRequests = staffRequests.filter((r) => r.status === 'PENDING');
 
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
@@ -625,6 +634,44 @@ export function AdminSettingsView({
     setStaffEmail(member.email);
     setStaffName(member.fullName);
     setStaffBuses(member.assignedBusNumbers.join(', '));
+  }
+
+  async function handleApproveRequest(req: StaffAccessRequestRecord) {
+    setProcessingReqUid(req.uid);
+    try {
+      const busCsv = requestBusDrafts[req.uid] ?? req.requestedBusNumber;
+      const busList = busCsv.split(',').map((s) => s.trim()).filter(Boolean);
+      await approveStaffAccessRequest(
+        req,
+        busList.length > 0 ? busList : [req.requestedBusNumber],
+        account.uid,
+        account.email,
+      );
+      onNotify('success', `Approved ${req.fullName} as staff for ${(busList.length > 0 ? busList : [req.requestedBusNumber]).join(', ')}.`);
+      await onRefreshAll();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Unable to approve staff request.');
+    } finally {
+      setProcessingReqUid(null);
+    }
+  }
+
+  async function handleRejectRequest(req: StaffAccessRequestRecord) {
+    setProcessingReqUid(req.uid);
+    try {
+      await rejectStaffAccessRequest(
+        req,
+        'Account could not be verified as transportation staff.',
+        account.uid,
+        account.email,
+      );
+      onNotify('info', `Rejected staff request for ${req.fullName}.`);
+      await onRefreshAll();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Unable to reject staff request.');
+    } finally {
+      setProcessingReqUid(null);
+    }
   }
 
   return (
@@ -744,6 +791,62 @@ export function AdminSettingsView({
           </button>
         </div>
       </form>
+
+      {/* Pending Staff Access Requests */}
+      {pendingStaffRequests.length > 0 && (
+        <div className="bg-[#10162B] border border-[#00E5FF]/40 rounded-xl p-6 space-y-4">
+          <div className="space-y-1">
+            <h2 className="font-display text-lg font-semibold text-white">
+              Pending Staff Access Requests ({pendingStaffRequests.length})
+            </h2>
+            <p className="text-xs text-[#AAB4CC]">
+              Approve verified drivers and conductors with one click so they can sign in via Staff Login and share live bus GPS.
+            </p>
+          </div>
+          <div className="space-y-3">
+            {pendingStaffRequests.map((req) => (
+              <div
+                key={req.uid}
+                className="bg-[#080B18] border border-[#AAB4CC]/15 rounded-lg p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+              >
+                <div className="space-y-0.5 text-xs min-w-0">
+                  <p className="text-sm font-semibold text-white">{req.fullName}</p>
+                  <p className="text-[#AAB4CC] truncate">{req.email}</p>
+                  <p className="font-mono-tabular text-[#00E5FF]">Phone: {req.phoneNumber}</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <input
+                    type="text"
+                    aria-label={`Assign buses for ${req.fullName}`}
+                    value={requestBusDrafts[req.uid] ?? req.requestedBusNumber}
+                    onChange={(e) =>
+                      setRequestBusDrafts((prev) => ({ ...prev, [req.uid]: e.target.value }))
+                    }
+                    placeholder="OU-BUS-01"
+                    className="w-40 rounded-lg bg-[#10162B] border border-[#AAB4CC]/20 px-3 py-2 text-xs font-mono-tabular text-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={processingReqUid === req.uid}
+                    onClick={() => void handleApproveRequest(req)}
+                    className="px-3.5 py-2 rounded-lg bg-[#22C55E] text-[#080B18] text-xs font-semibold hover:bg-[#16A34A] disabled:opacity-60"
+                  >
+                    {processingReqUid === req.uid ? 'Saving...' : 'Approve Staff'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={processingReqUid === req.uid}
+                    onClick={() => void handleRejectRequest(req)}
+                    className="px-3.5 py-2 rounded-lg border border-[#EF4444]/50 text-[#EF4444] text-xs font-semibold hover:bg-[#EF4444]/10 disabled:opacity-60"
+                  >
+                    Reject
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Staff Access Management */}
       <div className="bg-[#10162B] border border-[#AAB4CC]/15 rounded-xl p-6 space-y-5">

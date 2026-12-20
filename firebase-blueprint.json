@@ -223,6 +223,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["busId", "busNumber", "routeId", "routeName", "driverUid", "driverName", "lat", "lng", "accuracyM", "speedKmh", "headingDeg", "isSharing", "startedAt", "updatedAt"]
+    },
+    "StaffAccessRequest": {
+      "title": "StaffAccessRequest",
+      "description": "Onboarding request submitted by a new driver or conductor awaiting administrator approval.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phoneNumber": { "type": "string", "minLength": 7, "maxLength": 20 },
+        "requestedBusNumber": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "adminRemarks": { "type": "string", "maxLength": 500 },
+        "reviewedByEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "phoneNumber", "requestedBusNumber", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -273,6 +291,10 @@
     "/bus_locations/{busId}": {
       "schema": { "$ref": "#/entities/BusLocation" },
       "description": "Real-time GPS coordinates per fleet bus, overwritten in place by authorized staff or admin."
+    },
+    "/staff_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/StaffAccessRequest" },
+      "description": "Self-service driver and conductor staff authorization requests reviewed by admins."
     }
   }
 }

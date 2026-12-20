@@ -38,6 +38,7 @@ import type {
   PassStatus,
   PassVerificationRecord,
   RouteRecord,
+  StaffAccessRequestRecord,
   StaffMember,
   SystemSettingsRecord,
   UserAccount,
@@ -895,4 +896,159 @@ export function subscribeToBusLocations(
     },
   );
 }
+
+export async function fetchOwnStaffAccessRequest(uid: string): Promise<StaffAccessRequestRecord | null> {
+  try {
+    const snap = await getDoc(doc(db, 'staff_requests', uid));
+    if (!snap.exists()) return null;
+    return snap.data() as StaffAccessRequestRecord;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchAllStaffAccessRequests(): Promise<StaffAccessRequestRecord[]> {
+  const path = 'staff_requests';
+  try {
+    const q = query(collection(db, path), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as StaffAccessRequestRecord);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function submitStaffAccessRequest(input: {
+  uid: string;
+  email: string;
+  fullName: string;
+  phoneNumber: string;
+  requestedBusNumber: string;
+}): Promise<StaffAccessRequestRecord> {
+  const path = `staff_requests/${input.uid}`;
+  try {
+    const existing = await getDoc(doc(db, 'staff_requests', input.uid));
+    const cleanName = input.fullName.trim().slice(0, 120);
+    const cleanPhone = input.phoneNumber.trim().slice(0, 20);
+    const cleanBus = input.requestedBusNumber.trim().slice(0, 30);
+
+    if (existing.exists()) {
+      const curr = existing.data() as StaffAccessRequestRecord;
+      if (curr.status === 'REJECTED') {
+        await updateDoc(doc(db, 'staff_requests', input.uid), {
+          fullName: cleanName,
+          phoneNumber: cleanPhone,
+          requestedBusNumber: cleanBus,
+          status: 'PENDING',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } else {
+      await setDoc(doc(db, 'staff_requests', input.uid), {
+        uid: input.uid,
+        email: input.email,
+        fullName: cleanName,
+        phoneNumber: cleanPhone,
+        requestedBusNumber: cleanBus,
+        status: 'PENDING',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return {
+      uid: input.uid,
+      email: input.email,
+      fullName: cleanName,
+      phoneNumber: cleanPhone,
+      requestedBusNumber: cleanBus,
+      status: 'PENDING',
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function approveStaffAccessRequest(
+  request: StaffAccessRequestRecord,
+  assignedBusNumbers: string[],
+  actorUid: string,
+  actorEmail: string,
+): Promise<void> {
+  const cleanBuses = assignedBusNumbers
+    .map((b) => b.trim())
+    .filter(Boolean)
+    .slice(0, 10);
+
+  try {
+    // 1. Grant active staff record
+    await saveStaffMember(
+      {
+        uid: request.uid,
+        email: request.email,
+        fullName: request.fullName,
+        assignedBusNumbers: cleanBuses,
+        isActive: true,
+      },
+      actorUid,
+      actorEmail,
+    );
+
+    // 2. Mark request approved
+    await updateDoc(doc(db, 'staff_requests', request.uid), {
+      status: 'APPROVED',
+      adminRemarks: `Approved with assigned bus(es): ${cleanBuses.join(', ') || 'None'}`,
+      reviewedByEmail: actorEmail,
+      updatedAt: serverTimestamp(),
+    });
+
+    // 3. If user profile already exists, promote role field for consistency
+    const userSnap = await getDoc(doc(db, 'users', request.uid));
+    if (userSnap.exists()) {
+      await updateDoc(doc(db, 'users', request.uid), {
+        role: 'STAFF',
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await writeAuditLog(
+      actorUid,
+      actorEmail,
+      'APPROVE_STAFF_REQUEST',
+      'StaffAccessRequest',
+      request.uid,
+      `Approved staff access for ${request.email} (${cleanBuses.join(', ')})`,
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `staff_requests/${request.uid}`);
+  }
+}
+
+export async function rejectStaffAccessRequest(
+  request: StaffAccessRequestRecord,
+  remarks: string,
+  actorUid: string,
+  actorEmail: string,
+): Promise<void> {
+  const path = `staff_requests/${request.uid}`;
+  try {
+    await updateDoc(doc(db, 'staff_requests', request.uid), {
+      status: 'REJECTED',
+      adminRemarks: remarks.trim().slice(0, 500) || 'Not verified as transportation staff.',
+      reviewedByEmail: actorEmail,
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(
+      actorUid,
+      actorEmail,
+      'REJECT_STAFF_REQUEST',
+      'StaffAccessRequest',
+      request.uid,
+      `Rejected staff access request for ${request.email}.`,
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 
