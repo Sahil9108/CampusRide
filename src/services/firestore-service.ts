@@ -196,34 +196,48 @@ export async function fetchRoutes(): Promise<RouteRecord[]> {
 
 export async function seedSampleFleetAndRoutes(actorUid: string, actorEmail: string): Promise<void> {
   try {
+    const existingBusSnaps = await Promise.all(
+      SEED_BUSES.map((bus) => getDoc(doc(db, 'buses', bus.id))),
+    );
     const busBatch = writeBatch(db);
-    for (const bus of SEED_BUSES) {
-      busBatch.set(doc(db, 'buses', bus.id), {
-        busNumber: bus.busNumber,
-        registrationNumber: bus.registrationNumber,
-        capacity: bus.capacity,
-        driverName: bus.driverName,
-        status: bus.status,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+    let busWrites = 0;
+    SEED_BUSES.forEach((bus, idx) => {
+      if (!existingBusSnaps[idx].exists()) {
+        busBatch.set(doc(db, 'buses', bus.id), {
+          busNumber: bus.busNumber.trim().toUpperCase(),
+          registrationNumber: bus.registrationNumber.trim().toUpperCase(),
+          capacity: bus.capacity,
+          driverName: bus.driverName,
+          status: bus.status,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        busWrites += 1;
+      }
+    });
+    if (busWrites > 0) {
+      await busBatch.commit();
     }
-    await busBatch.commit();
 
+    const existingRouteSnaps = await Promise.all(
+      SEED_ROUTES.map((route) => getDoc(doc(db, 'routes', route.id))),
+    );
     const routeBatch = writeBatch(db);
-    for (const route of SEED_ROUTES) {
-      routeBatch.set(doc(db, 'routes', route.id), {
-        routeName: route.routeName,
-        busId: route.busId,
-        busNumber: route.busNumber,
-        startLocation: route.startLocation,
-        destination: route.destination,
-        status: route.status,
-        stops: route.stops,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
+    SEED_ROUTES.forEach((route, idx) => {
+      if (!existingRouteSnaps[idx].exists()) {
+        routeBatch.set(doc(db, 'routes', route.id), {
+          routeName: route.routeName,
+          busId: route.busId,
+          busNumber: route.busNumber.trim().toUpperCase(),
+          startLocation: route.startLocation,
+          destination: route.destination,
+          status: route.status,
+          stops: route.stops,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
     routeBatch.set(doc(db, 'settings', 'public_config'), {
       ...DEFAULT_SYSTEM_SETTINGS,
       seeded: true,
