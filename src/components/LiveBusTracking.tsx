@@ -19,6 +19,7 @@ import {
   Square,
 } from 'lucide-react';
 import {
+  canRoleShareBusLocation,
   extractTimestampMs,
   formatDistanceKm,
   formatRelativeAge,
@@ -460,6 +461,25 @@ export function DriverLocationBroadcaster({
     watchIdRef.current = watchId;
   }, [account.fullName, account.uid, clearWatcher, linkedRoute, onNotify, releaseWakeLock, selectedBus]);
 
+  if (!canRoleShareBusLocation(userRole)) {
+    return (
+      <div
+        role="alert"
+        className="bg-[#10162B] border border-[#EF4444]/40 rounded-xl p-6 space-y-2"
+      >
+        <div className="flex items-center gap-2 text-[#EF4444]">
+          <AlertTriangle className="w-5 h-5 shrink-0" />
+          <h2 className="font-display text-base font-semibold text-white">
+            Location Sharing Restricted to Staff
+          </h2>
+        </div>
+        <p className="text-sm text-[#AAB4CC]">
+          Student accounts can track live bus locations in read-only mode only. Sign in with an administrator-authorized transportation staff account to share bus GPS.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="bg-[#10162B] border border-[#AAB4CC]/15 rounded-xl p-5 sm:p-6 space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#AAB4CC]/10 pb-4">
@@ -606,9 +626,9 @@ export function LiveBusTrackingView({
   staffRecord = null,
   onNotify,
 }: LiveBusTrackingViewProps) {
-  const canBroadcast = userRole === 'ADMIN' || userRole === 'STAFF';
+  const canBroadcast = canRoleShareBusLocation(userRole);
   const [subTab, setSubTab] = useState<'map' | 'broadcast'>(
-    mode === 'STAFF' ? 'broadcast' : 'map',
+    mode === 'STAFF' && canBroadcast ? 'broadcast' : 'map',
   );
   const [locations, setLocations] = useState<BusLocationRecord[]>([]);
   const [subscriptionError, setSubscriptionError] = useState('');
@@ -752,7 +772,9 @@ export function LiveBusTrackingView({
                 : 'Live Bus Tracking'}
           </h1>
           <p className="text-sm text-[#AAB4CC]">
-            Real-time locations shared directly from driver and conductor mobile devices.
+            {canBroadcast
+              ? 'Real-time locations shared directly from driver and conductor mobile devices.'
+              : 'Read-only live tracking. Only authorized transportation staff accounts can broadcast bus GPS.'}
           </p>
         </div>
 

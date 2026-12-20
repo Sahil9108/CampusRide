@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildApplicationsCsv,
   calculatePassFee,
+  canRoleShareBusLocation,
   canTransitionApplicationStatus,
   computeEffectivePassStatus,
   computeExpiryDate,
@@ -15,6 +16,7 @@ import {
   getLocationFreshness,
   haversineDistanceKm,
   maskEnrollment,
+  resolvePostLoginAction,
   sanitizeImageUrl,
   shouldThrottleLocationWrite,
   validateApplicationForm,
@@ -231,4 +233,22 @@ test('formatRelativeAge produces clean human-readable timestamps', () => {
   assert.equal(formatRelativeAge(now - 5 * 60_000, now), '5m ago');
   assert.equal(formatRelativeAge(now - 2 * 60 * 60_000, now), '2h ago');
 });
+
+test('canRoleShareBusLocation blocks students and allows staff/admin only', () => {
+  assert.equal(canRoleShareBusLocation('STUDENT'), false);
+  assert.equal(canRoleShareBusLocation('STAFF'), true);
+  assert.equal(canRoleShareBusLocation('ADMIN'), true);
+});
+
+test('resolvePostLoginAction enforces staff verification and prevents student escalation', () => {
+  assert.equal(resolvePostLoginAction('STAFF', 'STUDENT', false), 'STAY_STAFF_UNAUTHORIZED');
+  assert.equal(resolvePostLoginAction('STAFF', 'STUDENT', true), 'STAY_STAFF_UNAUTHORIZED');
+  assert.equal(resolvePostLoginAction('STAFF', 'STAFF', false), 'GO_ONBOARDING_STAFF');
+  assert.equal(resolvePostLoginAction('STAFF', 'STAFF', true), 'GO_STAFF_PORTAL');
+  assert.equal(resolvePostLoginAction('STAFF', 'ADMIN', true), 'GO_ADMIN_PORTAL');
+  assert.equal(resolvePostLoginAction('STUDENT', 'STUDENT', false), 'GO_ONBOARDING_STUDENT');
+  assert.equal(resolvePostLoginAction('STUDENT', 'STUDENT', true), 'GO_STUDENT_PORTAL');
+  assert.equal(resolvePostLoginAction('STUDENT', 'STAFF', true), 'GO_STAFF_PORTAL');
+});
+
 

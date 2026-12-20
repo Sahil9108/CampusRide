@@ -18,6 +18,7 @@ interface PublicHomeProps {
   settings: SystemSettingsRecord;
   isAuthenticated: boolean;
   onNavigate: (view: string) => void;
+  onOpenLogin?: (mode: 'STUDENT' | 'STAFF') => void;
   onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
 }
 
@@ -26,6 +27,7 @@ export function PublicHome({
   settings,
   isAuthenticated,
   onNavigate,
+  onOpenLogin,
   onNotify,
 }: PublicHomeProps) {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
@@ -97,6 +99,25 @@ export function PublicHome({
                   Explore Routes
                 </button>
               </div>
+              {!isAuthenticated && onOpenLogin && (
+                <div className="flex flex-wrap items-center gap-4 text-xs text-[#AAB4CC]">
+                  <button
+                    type="button"
+                    onClick={() => onOpenLogin('STUDENT')}
+                    className="hover:text-[#00E5FF] underline underline-offset-4 transition-colors"
+                  >
+                    Student Login
+                  </button>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenLogin('STAFF')}
+                    className="hover:text-[#22C55E] underline underline-offset-4 transition-colors"
+                  >
+                    Driver / Staff Login (Share Bus GPS)
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="lg:col-span-6">

@@ -19,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { auth, logOut, signInWithGoogle } from './lib/firebase';
-import { DEFAULT_SYSTEM_SETTINGS } from './lib/cbpms-logic';
+import { DEFAULT_SYSTEM_SETTINGS, resolvePostLoginAction } from './lib/cbpms-logic';
 import { SEED_BUSES, SEED_ROUTES } from './lib/seed-catalog';
 import {
   fetchAllApplications,
@@ -98,7 +98,7 @@ type ViewKey =
 
 function getDefaultViewForRole(role: UserRole): ViewKey {
   if (role === 'ADMIN') return 'admin-dashboard';
-  if (role === 'STAFF') return 'staff-verify';
+  if (role === 'STAFF') return 'staff-tracking';
   return 'student-dashboard';
 }
 
@@ -135,6 +135,13 @@ export default function App() {
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+  const [loginMode, setLoginMode] = useState<'STUDENT' | 'STAFF'>('STUDENT');
+  const loginModeRef = React.useRef<'STUDENT' | 'STAFF'>('STUDENT');
+
+  const updateLoginMode = useCallback((mode: 'STUDENT' | 'STAFF') => {
+    loginModeRef.current = mode;
+    setLoginMode(mode);
+  }, []);
 
   const pushToast = useCallback((kind: 'success' | 'error' | 'info', text: string) => {
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -258,12 +265,16 @@ export default function App() {
         setAccount(profile);
         if (profile) {
           await loadRoleData(profile, role);
-          setView((curr) =>
-            curr === 'auth' ? getDefaultViewForRole(role) : curr,
-          );
-        } else {
-          setView('auth');
         }
+        setView((curr) => {
+          if (curr !== 'auth' && profile) return curr;
+          const action = resolvePostLoginAction(loginModeRef.current, role, Boolean(profile));
+          if (action === 'STAY_STAFF_UNAUTHORIZED') return 'auth';
+          if (action === 'GO_ONBOARDING_STAFF' || action === 'GO_ONBOARDING_STUDENT') return 'auth';
+          if (action === 'GO_ADMIN_PORTAL') return 'admin-dashboard';
+          if (action === 'GO_STAFF_PORTAL') return 'staff-tracking';
+          return 'student-dashboard';
+        });
       } catch (err) {
         console.error('Auth state load error:', err);
       } finally {
@@ -785,6 +796,8 @@ export default function App() {
                   account={account}
                   settings={settings}
                   staff={staffMembers}
+                  registeredUsers={allStudents}
+                  buses={buses}
                   auditLogs={auditLogs}
                   onRefreshAll={refreshAllData}
                   onNotify={pushToast}
@@ -800,6 +813,10 @@ export default function App() {
                 settings={settings}
                 isAuthenticated={Boolean(account)}
                 onNavigate={navigateTo}
+                onOpenLogin={(mode) => {
+                  updateLoginMode(mode);
+                  navigateTo('auth');
+                }}
                 onNotify={pushToast}
               />
             )}
@@ -824,8 +841,23 @@ export default function App() {
             {view === 'auth' && (
               <AuthOnboardingView
                 firebaseUser={firebaseUser}
-                onGoogleSignIn={async () => {
+                effectiveRole={effectiveRole}
+                hasExistingProfile={Boolean(account)}
+                loginMode={loginMode}
+                onLoginModeChange={updateLoginMode}
+                onGoogleSignIn={async (mode) => {
+                  updateLoginMode(mode);
                   await signInWithGoogle();
+                }}
+                onSignOut={async () => {
+                  await logOut();
+                  updateLoginMode('STAFF');
+                }}
+                onContinueAsStudent={() => {
+                  updateLoginMode('STUDENT');
+                  if (account) {
+                    setView('student-dashboard');
+                  }
                 }}
                 onProfileCreated={async (created) => {
                   setAccount(created);

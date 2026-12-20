@@ -474,3 +474,32 @@ export function formatRelativeAge(updatedAtMs: number | null, nowMs: number = Da
   return `${Math.floor(diffHr / 24)}d ago`;
 }
 
+export function canRoleShareBusLocation(role: UserRole): boolean {
+  return role === 'STAFF' || role === 'ADMIN';
+}
+
+export type PostLoginAction =
+  | 'STAY_STAFF_UNAUTHORIZED'
+  | 'GO_ONBOARDING_STAFF'
+  | 'GO_ONBOARDING_STUDENT'
+  | 'GO_STAFF_PORTAL'
+  | 'GO_ADMIN_PORTAL'
+  | 'GO_STUDENT_PORTAL';
+
+export function resolvePostLoginAction(
+  loginMode: 'STUDENT' | 'STAFF',
+  effectiveRole: UserRole,
+  hasProfile: boolean,
+): PostLoginAction {
+  if (loginMode === 'STAFF' && effectiveRole === 'STUDENT') {
+    return 'STAY_STAFF_UNAUTHORIZED';
+  }
+  if (!hasProfile) {
+    return effectiveRole === 'STAFF' ? 'GO_ONBOARDING_STAFF' : 'GO_ONBOARDING_STUDENT';
+  }
+  if (effectiveRole === 'ADMIN') return 'GO_ADMIN_PORTAL';
+  if (effectiveRole === 'STAFF') return 'GO_STAFF_PORTAL';
+  return 'GO_STUDENT_PORTAL';
+}
+
+

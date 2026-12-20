@@ -495,6 +495,8 @@ export function AdminSettingsView({
   account,
   settings,
   staff,
+  registeredUsers = [],
+  buses = [],
   auditLogs,
   onRefreshAll,
   onNotify,
@@ -502,6 +504,8 @@ export function AdminSettingsView({
   account: UserAccount;
   settings: SystemSettingsRecord;
   staff: StaffMember[];
+  registeredUsers?: UserAccount[];
+  buses?: BusRecord[];
   auditLogs: AuditLogRecord[];
   onRefreshAll: () => Promise<void>;
   onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
@@ -583,6 +587,44 @@ export function AdminSettingsView({
     } finally {
       setSavingStaff(false);
     }
+  }
+
+  async function handleToggleStaffActive(member: StaffMember) {
+    try {
+      await saveStaffMember(
+        {
+          uid: member.uid,
+          email: member.email,
+          fullName: member.fullName,
+          assignedBusNumbers: member.assignedBusNumbers,
+          isActive: !member.isActive,
+        },
+        account.uid,
+        account.email,
+      );
+      onNotify(
+        'success',
+        `${member.fullName} is now ${!member.isActive ? 'active' : 'deactivated'} for staff login & GPS sharing.`,
+      );
+      await onRefreshAll();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Unable to update staff status.');
+    }
+  }
+
+  function handleSelectRegisteredUser(uid: string) {
+    const matched = registeredUsers.find((u) => u.uid === uid);
+    if (!matched) return;
+    setStaffUid(matched.uid);
+    setStaffEmail(matched.email);
+    setStaffName(matched.fullName);
+  }
+
+  function handleEditStaff(member: StaffMember) {
+    setStaffUid(member.uid);
+    setStaffEmail(member.email);
+    setStaffName(member.fullName);
+    setStaffBuses(member.assignedBusNumbers.join(', '));
   }
 
   return (
@@ -704,61 +746,142 @@ export function AdminSettingsView({
       </form>
 
       {/* Staff Access Management */}
-      <form
-        onSubmit={handleSaveStaff}
-        className="bg-[#10162B] border border-[#AAB4CC]/15 rounded-xl p-6 space-y-4"
-      >
-        <h2 className="font-display text-lg font-semibold text-white">
-          Authorize Transportation Staff
-        </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <input
-            type="text"
-            aria-label="Staff Firebase UID"
-            value={staffUid}
-            onChange={(e) => setStaffUid(e.target.value)}
-            placeholder="Firebase User UID"
-            className="rounded-lg bg-[#080B18] border border-[#AAB4CC]/20 px-3 py-2 text-sm font-mono-tabular text-white"
-          />
-          <input
-            type="email"
-            aria-label="Staff email"
-            value={staffEmail}
-            onChange={(e) => setStaffEmail(e.target.value)}
-            placeholder="staff@orientaluniversity.in"
-            className="rounded-lg bg-[#080B18] border border-[#AAB4CC]/20 px-3 py-2 text-sm text-white"
-          />
-          <input
-            type="text"
-            aria-label="Staff full name"
-            value={staffName}
-            onChange={(e) => setStaffName(e.target.value)}
-            placeholder="Staff Full Name"
-            className="rounded-lg bg-[#080B18] border border-[#AAB4CC]/20 px-3 py-2 text-sm text-white"
-          />
-          <input
-            type="text"
-            aria-label="Assigned bus numbers"
-            value={staffBuses}
-            onChange={(e) => setStaffBuses(e.target.value)}
-            placeholder="OU-BUS-01, OU-BUS-02"
-            className="rounded-lg bg-[#080B18] border border-[#AAB4CC]/20 px-3 py-2 text-sm font-mono-tabular text-white"
-          />
-        </div>
-        <div className="flex items-center justify-between">
+      <div className="bg-[#10162B] border border-[#AAB4CC]/15 rounded-xl p-6 space-y-5">
+        <div className="space-y-1">
+          <h2 className="font-display text-lg font-semibold text-white">
+            Authorize Transportation Staff (GPS Sharing Access)
+          </h2>
           <p className="text-xs text-[#AAB4CC]">
-            Authorized staff accounts ({staff.length}):{' '}
-            {staff.map((s) => `${s.fullName} (${s.assignedBusNumbers.join(', ')})`).join(' · ') || 'None'}
+            Only authorized staff accounts listed here can sign in via Staff Login and broadcast live bus GPS. Student accounts are strictly read-only.
           </p>
-          <button
-            type="submit"
-            disabled={savingStaff}
-            className="px-4 py-2 rounded-lg border border-[#00E5FF]/50 text-xs font-semibold text-[#00E5FF] hover:bg-[#00E5FF]/10"
-          >
-            {savingStaff ? 'Saving...' : 'Grant Staff Access'}
-          </button>
         </div>
-      </form>
+
+        <form onSubmit={handleSaveStaff} className="space-y-4">
+          {registeredUsers.length > 0 && (
+            <div className="max-w-md space-y-1">
+              <label htmlFor="staff-user-picker" className="block text-xs text-[#AAB4CC]">
+                Quick-Fill from Signed-In Account (Optional)
+              </label>
+              <select
+                id="staff-user-picker"
+                defaultValue=""
+                onChange={(e) => handleSelectRegisteredUser(e.target.value)}
+                className="w-full rounded-lg bg-[#080B18] border border-[#AAB4CC]/20 px-3 py-2 text-xs text-white focus:border-[#00E5FF]"
+              >
+                <option value="">Select a registered user to auto-fill...</option>
+                {registeredUsers.map((u) => (
+                  <option key={u.uid} value={u.uid}>
+                    {u.fullName} ({u.email}) — {u.role}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <input
+              type="text"
+              aria-label="Staff Firebase UID"
+              value={staffUid}
+              onChange={(e) => setStaffUid(e.target.value)}
+              placeholder="Firebase User UID"
+              className="rounded-lg bg-[#080B18] border border-[#AAB4CC]/20 px-3 py-2 text-sm font-mono-tabular text-white"
+            />
+            <input
+              type="email"
+              aria-label="Staff email"
+              value={staffEmail}
+              onChange={(e) => setStaffEmail(e.target.value)}
+              placeholder="staff@orientaluniversity.in"
+              className="rounded-lg bg-[#080B18] border border-[#AAB4CC]/20 px-3 py-2 text-sm text-white"
+            />
+            <input
+              type="text"
+              aria-label="Staff full name"
+              value={staffName}
+              onChange={(e) => setStaffName(e.target.value)}
+              placeholder="Staff Full Name"
+              className="rounded-lg bg-[#080B18] border border-[#AAB4CC]/20 px-3 py-2 text-sm text-white"
+            />
+            <input
+              type="text"
+              aria-label="Assigned bus numbers"
+              value={staffBuses}
+              onChange={(e) => setStaffBuses(e.target.value)}
+              placeholder="OU-BUS-01, OU-BUS-02"
+              className="rounded-lg bg-[#080B18] border border-[#AAB4CC]/20 px-3 py-2 text-sm font-mono-tabular text-white"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-[#AAB4CC]">
+              {buses.length > 0
+                ? `Available buses: ${buses.map((b) => b.busNumber).join(', ')}`
+                : 'Comma-separated bus numbers (e.g. OU-BUS-01, OU-BUS-02)'}
+            </p>
+            <button
+              type="submit"
+              disabled={savingStaff}
+              className="px-4 py-2 rounded-lg bg-[#00E5FF] text-[#080B18] text-xs font-semibold hover:bg-[#38EDFF] disabled:opacity-60"
+            >
+              {savingStaff ? 'Saving...' : 'Save Staff Authorization'}
+            </button>
+          </div>
+        </form>
+
+        <div className="overflow-x-auto border-t border-[#AAB4CC]/10 pt-4">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-[#AAB4CC]/15 text-[#AAB4CC]">
+              <tr>
+                <th className="py-2 pr-4 font-medium">Staff Member</th>
+                <th className="py-2 pr-4 font-medium">Assigned Buses</th>
+                <th className="py-2 pr-4 font-medium">Status</th>
+                <th className="py-2 text-right font-medium">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#AAB4CC]/10">
+              {staff.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="py-5 text-center text-[#AAB4CC]">
+                    No transportation staff authorized yet.
+                  </td>
+                </tr>
+              ) : (
+                staff.map((member) => (
+                  <tr key={member.uid}>
+                    <td className="py-2.5 pr-4">
+                      <p className="text-white font-medium">{member.fullName}</p>
+                      <p className="text-[#AAB4CC]">{member.email}</p>
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono-tabular text-[#00E5FF]">
+                      {member.assignedBusNumbers.join(', ') || 'None'}
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <StatusText status={member.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                    </td>
+                    <td className="py-2.5 text-right space-x-3 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleEditStaff(member)}
+                        className="text-[#00E5FF] hover:underline"
+                      >
+                        Edit Buses
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleStaffActive(member)}
+                        className="text-[#AAB4CC] hover:text-white hover:underline"
+                      >
+                        {member.isActive ? 'Deactivate' : 'Reactivate'}
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       {/* Immutable Audit Log */}
       <div className="bg-[#10162B] border border-[#AAB4CC]/15 rounded-xl p-6 space-y-4">
