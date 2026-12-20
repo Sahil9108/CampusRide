@@ -173,6 +173,16 @@ export async function fetchBuses(): Promise<BusRecord[]> {
   }
 }
 
+export async function getBusFromDatabase(busId: string): Promise<BusRecord | null> {
+  try {
+    const snap = await getDoc(doc(db, 'buses', busId));
+    if (!snap.exists()) return null;
+    return { id: snap.id, ...snap.data() } as BusRecord;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchRoutes(): Promise<RouteRecord[]> {
   const path = 'routes';
   try {
@@ -245,17 +255,17 @@ export async function saveBus(
   try {
     if (existingId) {
       await updateDoc(doc(db, 'buses', busId), {
-        busNumber: bus.busNumber.trim(),
+        busNumber: bus.busNumber.trim().toUpperCase(),
         registrationNumber: bus.registrationNumber.trim().toUpperCase(),
         capacity: Number(bus.capacity),
         driverName: bus.driverName.trim(),
         status: bus.status,
         updatedAt: serverTimestamp(),
       });
-      await writeAuditLog(actorUid, actorEmail, 'UPDATE_BUS', 'Bus', busId, `Updated bus ${bus.busNumber}`);
+      await writeAuditLog(actorUid, actorEmail, 'UPDATE_BUS', 'Bus', busId, `Updated bus ${bus.busNumber.trim().toUpperCase()}`);
     } else {
       await setDoc(doc(db, 'buses', busId), {
-        busNumber: bus.busNumber.trim(),
+        busNumber: bus.busNumber.trim().toUpperCase(),
         registrationNumber: bus.registrationNumber.trim().toUpperCase(),
         capacity: Number(bus.capacity),
         driverName: bus.driverName.trim(),
@@ -263,7 +273,7 @@ export async function saveBus(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      await writeAuditLog(actorUid, actorEmail, 'CREATE_BUS', 'Bus', busId, `Created bus ${bus.busNumber}`);
+      await writeAuditLog(actorUid, actorEmail, 'CREATE_BUS', 'Bus', busId, `Created bus ${bus.busNumber.trim().toUpperCase()}`);
     }
   } catch (error) {
     handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
@@ -756,12 +766,16 @@ export async function saveStaffMember(
   actorEmail: string,
 ): Promise<void> {
   const path = `staff/${staff.uid}`;
+  const normalizedBuses = staff.assignedBusNumbers
+    .map((b) => b.trim().toUpperCase())
+    .filter(Boolean)
+    .slice(0, 10);
   try {
     const existing = await getDoc(doc(db, 'staff', staff.uid));
     if (existing.exists()) {
       await updateDoc(doc(db, 'staff', staff.uid), {
         fullName: staff.fullName.trim(),
-        assignedBusNumbers: staff.assignedBusNumbers,
+        assignedBusNumbers: normalizedBuses,
         isActive: staff.isActive,
         updatedAt: serverTimestamp(),
       });
@@ -770,7 +784,7 @@ export async function saveStaffMember(
         uid: staff.uid.trim(),
         email: staff.email.trim(),
         fullName: staff.fullName.trim(),
-        assignedBusNumbers: staff.assignedBusNumbers,
+        assignedBusNumbers: normalizedBuses,
         isActive: staff.isActive,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -976,7 +990,7 @@ export async function approveStaffAccessRequest(
   actorEmail: string,
 ): Promise<void> {
   const cleanBuses = assignedBusNumbers
-    .map((b) => b.trim())
+    .map((b) => b.trim().toUpperCase())
     .filter(Boolean)
     .slice(0, 10);
 

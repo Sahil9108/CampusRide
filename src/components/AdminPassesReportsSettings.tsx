@@ -572,7 +572,7 @@ export function AdminSettingsView({
     try {
       const busList = staffBuses
         .split(',')
-        .map((s) => s.trim())
+        .map((s) => s.trim().toUpperCase())
         .filter(Boolean)
         .slice(0, 10);
       await saveStaffMember(
@@ -640,14 +640,15 @@ export function AdminSettingsView({
     setProcessingReqUid(req.uid);
     try {
       const busCsv = requestBusDrafts[req.uid] ?? req.requestedBusNumber;
-      const busList = busCsv.split(',').map((s) => s.trim()).filter(Boolean);
+      const busList = busCsv.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
+      const finalBusList = busList.length > 0 ? busList : [req.requestedBusNumber.trim().toUpperCase()];
       await approveStaffAccessRequest(
         req,
-        busList.length > 0 ? busList : [req.requestedBusNumber],
+        finalBusList,
         account.uid,
         account.email,
       );
-      onNotify('success', `Approved ${req.fullName} as staff for ${(busList.length > 0 ? busList : [req.requestedBusNumber]).join(', ')}.`);
+      onNotify('success', `Approved ${req.fullName} as staff for ${finalBusList.join(', ')}.`);
       await onRefreshAll();
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Unable to approve staff request.');

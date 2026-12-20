@@ -119,6 +119,7 @@ export default function App() {
   const [buses, setBuses] = useState<BusRecord[]>([]);
   const [settings, setSettings] = useState<SystemSettingsRecord>({ ...DEFAULT_SYSTEM_SETTINGS });
   const [routesLoading, setRoutesLoading] = useState(true);
+  const [fleetInDatabase, setFleetInDatabase] = useState(true);
 
   // Student / User state
   const [studentApps, setStudentApps] = useState<ApplicationRecord[]>([]);
@@ -164,10 +165,12 @@ export default function App() {
       ]);
       setRoutes(dbRoutes.length > 0 ? dbRoutes : SEED_ROUTES);
       setBuses(dbBuses.length > 0 ? dbBuses : SEED_BUSES);
+      setFleetInDatabase(dbBuses.length > 0);
       setSettings(dbSettings);
     } catch {
       setRoutes(SEED_ROUTES);
       setBuses(SEED_BUSES);
+      setFleetInDatabase(false);
     } finally {
       setRoutesLoading(false);
     }
@@ -724,6 +727,8 @@ export default function App() {
                   buses={buses}
                   routes={routes}
                   staffRecord={ownStaffRecord}
+                  fleetInDatabase={fleetInDatabase}
+                  onRefreshAll={refreshAllData}
                   onNotify={pushToast}
                 />
               )}
@@ -735,6 +740,7 @@ export default function App() {
                   routes={routes}
                   applications={allApps}
                   passes={allPasses}
+                  fleetInDatabase={fleetInDatabase}
                   onNavigate={navigateTo}
                   onRefreshAll={refreshAllData}
                   onNotify={pushToast}
@@ -747,6 +753,8 @@ export default function App() {
                   userRole={effectiveRole}
                   buses={buses}
                   routes={routes}
+                  fleetInDatabase={fleetInDatabase}
+                  onRefreshAll={refreshAllData}
                   onNotify={pushToast}
                 />
               )}

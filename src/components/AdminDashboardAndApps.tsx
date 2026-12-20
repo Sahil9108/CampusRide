@@ -23,6 +23,7 @@ export function AdminDashboard({
   routes,
   applications,
   passes,
+  fleetInDatabase = true,
   onNavigate,
   onRefreshAll,
   onNotify,
@@ -33,6 +34,7 @@ export function AdminDashboard({
   routes: RouteRecord[];
   applications: ApplicationRecord[];
   passes: BusPassRecord[];
+  fleetInDatabase?: boolean;
   onNavigate: (view: string) => void;
   onRefreshAll: () => Promise<void>;
   onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
@@ -93,7 +95,7 @@ export function AdminDashboard({
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          {routes.length === 0 && (
+          {!fleetInDatabase && (
             <button
               type="button"
               onClick={handleSeedFleet}

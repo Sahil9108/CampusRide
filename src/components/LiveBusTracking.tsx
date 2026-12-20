@@ -13,6 +13,7 @@ import {
   AlertTriangle,
   Bus,
   Crosshair,
+  Database,
   LocateFixed,
   Navigation,
   Radio,
@@ -29,7 +30,9 @@ import {
   validateCoordinates,
 } from '../lib/cbpms-logic';
 import {
+  getBusFromDatabase,
   publishBusLocation,
+  seedSampleFleetAndRoutes,
   subscribeToBusLocations,
 } from '../services/firestore-service';
 import type {
@@ -222,6 +225,8 @@ interface DriverLocationBroadcasterProps {
   buses: BusRecord[];
   routes: RouteRecord[];
   assignedBusNumbers?: string[];
+  fleetInDatabase?: boolean;
+  onRefreshAll?: () => Promise<void>;
   onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
 }
 
@@ -231,8 +236,12 @@ export function DriverLocationBroadcaster({
   buses,
   routes,
   assignedBusNumbers = [],
+  fleetInDatabase = true,
+  onRefreshAll,
   onNotify,
 }: DriverLocationBroadcasterProps) {
+  const [seedingFleet, setSeedingFleet] = useState(false);
+
   const eligibleBuses = useMemo(() => {
     if (userRole === 'ADMIN') return buses;
     const assignedSet: Record<string, boolean> = {};
@@ -343,6 +352,24 @@ export function DriverLocationBroadcaster({
     }
   }, [account.fullName, account.uid, clearWatcher, lastTelemetry?.accuracyM, onNotify, releaseWakeLock]);
 
+  const handleInitializeFleet = useCallback(async () => {
+    setSeedingFleet(true);
+    setLastError('');
+    try {
+      await seedSampleFleetAndRoutes(account.uid, account.email);
+      onNotify('success', 'Fleet buses and routes saved to database.');
+      if (onRefreshAll) {
+        await onRefreshAll();
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to initialize fleet.';
+      setLastError(msg);
+      onNotify('error', msg);
+    } finally {
+      setSeedingFleet(false);
+    }
+  }, [account.email, account.uid, onNotify, onRefreshAll]);
+
   const handleStartSharing = useCallback(async () => {
     if (!selectedBus) {
       setLastError('Select a bus before starting location sharing.');
@@ -359,10 +386,38 @@ export function DriverLocationBroadcaster({
 
     setLastError('');
     setStarting(true);
+
+    // Pre-flight check: verify the bus document exists in Firestore and matches staff assignment
+    const dbBus = await getBusFromDatabase(selectedBus.id);
+    if (!dbBus) {
+      const msg =
+        userRole === 'ADMIN'
+          ? `Bus ${selectedBus.busNumber} is not saved in the database yet. Click "Initialize Fleet in Database" above and try again.`
+          : `Bus ${selectedBus.busNumber} has not been initialized in the database yet. Ask an administrator to open Admin Portal and click "Initialize Fleet in Database".`;
+      setStarting(false);
+      setLastError(msg);
+      onNotify('error', msg);
+      return;
+    }
+
+    if (userRole === 'STAFF' && !assignedBusNumbers.includes(dbBus.busNumber)) {
+      const caseMatch = assignedBusNumbers.some(
+        (n) => n.trim().toUpperCase() === dbBus.busNumber.trim().toUpperCase(),
+      );
+      const msg = caseMatch
+        ? `Assigned bus formatting mismatch (${assignedBusNumbers.join(', ')} vs ${dbBus.busNumber}). Ask an admin to click Edit Buses → Save in Settings & Logs.`
+        : `Your staff account is not actively assigned to ${dbBus.busNumber}. Ask an admin to assign ${dbBus.busNumber} in Settings & Logs.`;
+      setStarting(false);
+      setLastError(msg);
+      onNotify('error', msg);
+      return;
+    }
+
+    const verifiedBus: BusRecord = { ...selectedBus, busNumber: dbBus.busNumber };
     setWritesSent(0);
     lastSentRef.current = null;
     startedAtRef.current = new Date().toISOString();
-    activeBusRef.current = { bus: selectedBus, route: linkedRoute };
+    activeBusRef.current = { bus: verifiedBus, route: linkedRoute };
 
     // Opportunistic screen wake lock so phone stays awake while driving
     try {
@@ -404,8 +459,8 @@ export function DriverLocationBroadcaster({
         });
 
         void publishBusLocation({
-          busId: selectedBus.id,
-          busNumber: selectedBus.busNumber,
+          busId: verifiedBus.id,
+          busNumber: verifiedBus.busNumber,
           routeId: linkedRoute?.id ?? '',
           routeName: linkedRoute?.routeName ?? '',
           driverUid: account.uid,
@@ -459,7 +514,7 @@ export function DriverLocationBroadcaster({
     );
 
     watchIdRef.current = watchId;
-  }, [account.fullName, account.uid, clearWatcher, linkedRoute, onNotify, releaseWakeLock, selectedBus]);
+  }, [account.fullName, account.uid, assignedBusNumbers, clearWatcher, linkedRoute, onNotify, releaseWakeLock, selectedBus, userRole]);
 
   if (!canRoleShareBusLocation(userRole)) {
     return (
@@ -502,6 +557,32 @@ export function DriverLocationBroadcaster({
           {isSharing ? 'BROADCASTING' : starting ? 'ACQUIRING GPS' : 'STANDBY'}
         </span>
       </div>
+
+      {!fleetInDatabase && (
+        <div className="rounded-lg border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-[#FDE68A] space-y-1 max-w-xl">
+            <p className="font-semibold text-sm text-[#FEF3C7]">
+              Fleet buses are not saved in the database yet
+            </p>
+            <p className="text-[#FDE68A]/90">
+              {userRole === 'ADMIN'
+                ? 'Initialize the CampusRide fleet in Firestore once so drivers and conductors can broadcast live GPS locations.'
+                : 'These buses are showing preview defaults. Ask an administrator to open Admin Portal and click "Initialize Fleet in Database" before sharing GPS.'}
+            </p>
+          </div>
+          {userRole === 'ADMIN' && (
+            <button
+              type="button"
+              disabled={seedingFleet}
+              onClick={() => void handleInitializeFleet()}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#F59E0B] text-[#080B18] text-xs font-semibold hover:bg-[#FBBF24] disabled:opacity-60 whitespace-nowrap"
+            >
+              <Database className="w-4 h-4" />
+              <span>{seedingFleet ? 'Initializing...' : 'Initialize Fleet in Database'}</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {eligibleBuses.length === 0 ? (
         <div className="rounded-lg border border-[#F59E0B]/30 bg-[#F59E0B]/10 p-4 text-sm text-[#FDE68A] space-y-1">
@@ -613,6 +694,8 @@ interface LiveBusTrackingViewProps {
   routes: RouteRecord[];
   studentPasses?: BusPassRecord[];
   staffRecord?: StaffMember | null;
+  fleetInDatabase?: boolean;
+  onRefreshAll?: () => Promise<void>;
   onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
 }
 
@@ -624,6 +707,8 @@ export function LiveBusTrackingView({
   routes,
   studentPasses = [],
   staffRecord = null,
+  fleetInDatabase = true,
+  onRefreshAll,
   onNotify,
 }: LiveBusTrackingViewProps) {
   const canBroadcast = canRoleShareBusLocation(userRole);
@@ -819,6 +904,8 @@ export function LiveBusTrackingView({
           buses={buses}
           routes={routes}
           assignedBusNumbers={staffRecord?.assignedBusNumbers ?? []}
+          fleetInDatabase={fleetInDatabase}
+          onRefreshAll={onRefreshAll}
           onNotify={onNotify}
         />
       )}
