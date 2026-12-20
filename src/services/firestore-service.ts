@@ -50,8 +50,13 @@ function makeDocId(prefix: string): string {
   return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
+const BOOTSTRAPPED_ADMIN_EMAILS = [
+  'sahilchoudhary81094@gmail.com',
+  'kunalsinghmirdha6@gmail.com',
+];
+
 export async function resolveUserRole(uid: string, email?: string | null): Promise<UserRole> {
-  if (email && email.toLowerCase() === 'sahilchoudhary81094@gmail.com') {
+  if (email && BOOTSTRAPPED_ADMIN_EMAILS.includes(email.toLowerCase())) {
     return 'ADMIN';
   }
   try {
