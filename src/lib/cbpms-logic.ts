@@ -360,3 +360,117 @@ export function buildApplicationsCsv(applications: ApplicationRecord[]): string 
   }
   return lines.join('\n');
 }
+
+export const TRACKING_CONSTANTS = {
+  liveThresholdMs: 2 * 60 * 1000,
+  staleThresholdMs: 10 * 60 * 1000,
+  minWriteIntervalMs: 5000,
+  minMoveDistanceKm: 0.005,
+} as const;
+
+export function validateCoordinates(lat: number, lng: number): boolean {
+  return (
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180
+  );
+}
+
+export function extractTimestampMs(raw: unknown): number | null {
+  if (!raw) return null;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw === 'string') {
+    const parsed = Date.parse(raw);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  if (typeof raw === 'object') {
+    const candidate = raw as { toMillis?: () => number; seconds?: number };
+    if (typeof candidate.toMillis === 'function') {
+      return candidate.toMillis();
+    }
+    if (typeof candidate.seconds === 'number' && Number.isFinite(candidate.seconds)) {
+      return candidate.seconds * 1000;
+    }
+  }
+  return null;
+}
+
+export function getLocationFreshness(
+  updatedAtMs: number | null,
+  isSharing: boolean,
+  nowMs: number = Date.now(),
+): 'LIVE' | 'STALE' | 'OFFLINE' {
+  if (!isSharing || updatedAtMs === null || !Number.isFinite(updatedAtMs)) {
+    return 'OFFLINE';
+  }
+  const ageMs = Math.max(0, nowMs - updatedAtMs);
+  if (ageMs <= TRACKING_CONSTANTS.liveThresholdMs) {
+    return 'LIVE';
+  }
+  if (ageMs <= TRACKING_CONSTANTS.staleThresholdMs) {
+    return 'STALE';
+  }
+  return 'OFFLINE';
+}
+
+export function haversineDistanceKm(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number,
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const rKm = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+    Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return rKm * c;
+}
+
+export function formatDistanceKm(distanceKm: number): string {
+  if (!Number.isFinite(distanceKm) || distanceKm < 0) return '—';
+  if (distanceKm < 1) {
+    return `${Math.round(distanceKm * 1000)} m`;
+  }
+  return `${distanceKm.toFixed(1)} km`;
+}
+
+export function shouldThrottleLocationWrite(
+  lastSent: { lat: number; lng: number; sentAtMs: number } | null,
+  nextLat: number,
+  nextLng: number,
+  nowMs: number,
+  minIntervalMs: number = TRACKING_CONSTANTS.minWriteIntervalMs,
+  minMoveKm: number = TRACKING_CONSTANTS.minMoveDistanceKm,
+): boolean {
+  if (!lastSent) return false;
+  const elapsedMs = nowMs - lastSent.sentAtMs;
+  if (elapsedMs < 0) return false;
+  if (elapsedMs >= minIntervalMs) {
+    return false;
+  }
+  const movedKm = haversineDistanceKm(lastSent.lat, lastSent.lng, nextLat, nextLng);
+  return movedKm < minMoveKm;
+}
+
+export function formatRelativeAge(updatedAtMs: number | null, nowMs: number = Date.now()): string {
+  if (updatedAtMs === null || !Number.isFinite(updatedAtMs)) return 'No signal yet';
+  const diffSec = Math.max(0, Math.floor((nowMs - updatedAtMs) / 1000));
+  if (diffSec < 10) return 'Just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return `${Math.floor(diffHr / 24)}d ago`;
+}
+

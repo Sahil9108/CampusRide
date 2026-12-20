@@ -4,6 +4,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -11,6 +12,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
@@ -27,6 +29,7 @@ import type {
   ApplicationRecord,
   ApplicationStatus,
   AuditLogRecord,
+  BusLocationRecord,
   BusPassRecord,
   BusRecord,
   NotificationRecord,
@@ -812,3 +815,84 @@ export async function writeAuditLog(
     handleFirestoreError(error, OperationType.CREATE, `audit_logs/${id}`);
   }
 }
+
+export async function fetchOwnStaffRecord(uid: string): Promise<StaffMember | null> {
+  try {
+    const snap = await getDoc(doc(db, 'staff', uid));
+    if (!snap.exists()) return null;
+    return snap.data() as StaffMember;
+  } catch {
+    return null;
+  }
+}
+
+export interface PublishBusLocationInput {
+  busId: string;
+  busNumber: string;
+  routeId: string;
+  routeName: string;
+  driverUid: string;
+  driverName: string;
+  lat: number;
+  lng: number;
+  accuracyM: number;
+  speedKmh: number;
+  headingDeg: number;
+  isSharing: boolean;
+  startedAt: string;
+}
+
+export async function publishBusLocation(input: PublishBusLocationInput): Promise<void> {
+  const path = `bus_locations/${input.busId}`;
+  const clampedAccuracy = Math.min(50000, Math.max(0, Number.isFinite(input.accuracyM) ? Math.round(input.accuracyM) : 0));
+  const clampedSpeed = Math.min(200, Math.max(0, Number.isFinite(input.speedKmh) ? Math.round(input.speedKmh * 10) / 10 : 0));
+  const clampedHeading = Number.isFinite(input.headingDeg) && input.headingDeg >= 0 && input.headingDeg <= 360
+    ? Math.round(input.headingDeg)
+    : -1;
+
+  try {
+    await setDoc(doc(db, 'bus_locations', input.busId), {
+      busId: input.busId,
+      busNumber: input.busNumber,
+      routeId: input.routeId.slice(0, 128),
+      routeName: input.routeName.slice(0, 120),
+      driverUid: input.driverUid,
+      driverName: input.driverName.trim().slice(0, 120),
+      lat: Number(input.lat.toFixed(6)),
+      lng: Number(input.lng.toFixed(6)),
+      accuracyM: clampedAccuracy,
+      speedKmh: clampedSpeed,
+      headingDeg: clampedHeading,
+      isSharing: input.isSharing,
+      startedAt: input.startedAt,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeToBusLocations(
+  onUpdate: (locations: BusLocationRecord[]) => void,
+  onError?: (error: Error) => void,
+): Unsubscribe {
+  const q = query(collection(db, 'bus_locations'), limit(50));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const records = snapshot.docs.map((d) => ({
+        ...(d.data() as BusLocationRecord),
+        busId: d.id,
+      }));
+      onUpdate(records);
+    },
+    (err) => {
+      if (onError) {
+        onError(err);
+      } else {
+        console.error('Bus locations subscription error:', err);
+      }
+    },
+  );
+}
+

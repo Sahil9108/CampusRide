@@ -200,3 +200,23 @@ export interface SystemSettingsRecord {
   seeded?: boolean;
   updatedAt?: unknown;
 }
+
+export type TrackingFreshness = 'LIVE' | 'STALE' | 'OFFLINE';
+
+export interface BusLocationRecord {
+  busId: string;
+  busNumber: string;
+  routeId: string;
+  routeName: string;
+  driverUid: string;
+  driverName: string;
+  lat: number;
+  lng: number;
+  accuracyM: number;
+  speedKmh: number;
+  headingDeg: number;
+  isSharing: boolean;
+  startedAt: string;
+  updatedAt?: unknown;
+}
+

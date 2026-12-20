@@ -9,10 +9,16 @@ import {
   escapeCsvCell,
   extendExpiryDate,
   filterRoutes,
+  formatDistanceKm,
+  formatRelativeAge,
   generateSecureToken,
+  getLocationFreshness,
+  haversineDistanceKm,
   maskEnrollment,
   sanitizeImageUrl,
+  shouldThrottleLocationWrite,
   validateApplicationForm,
+  validateCoordinates,
   validateRouteStopsSelection,
   validateStudentOnboarding,
 } from './cbpms-logic';
@@ -169,3 +175,60 @@ test('security helpers sanitize image URLs, neutralize CSV formulas, and generat
   assert.equal(t1.length, 36);
   assert.notEqual(t1, t2);
 });
+
+test('validateCoordinates enforces valid geographic latitude and longitude ranges', () => {
+  assert.equal(validateCoordinates(22.7196, 75.8577), true);
+  assert.equal(validateCoordinates(-90, -180), true);
+  assert.equal(validateCoordinates(90, 180), true);
+  assert.equal(validateCoordinates(91, 75), false);
+  assert.equal(validateCoordinates(22, 181), false);
+  assert.equal(validateCoordinates(Number.NaN, 75), false);
+  assert.equal(validateCoordinates(22, Number.POSITIVE_INFINITY), false);
+});
+
+test('getLocationFreshness classifies LIVE, STALE, and OFFLINE accurately', () => {
+  const now = 1_700_000_000_000;
+  assert.equal(getLocationFreshness(now - 30_000, true, now), 'LIVE');
+  assert.equal(getLocationFreshness(now - 2 * 60_000, true, now), 'LIVE');
+  assert.equal(getLocationFreshness(now - 3 * 60_000, true, now), 'STALE');
+  assert.equal(getLocationFreshness(now - 10 * 60_000, true, now), 'STALE');
+  assert.equal(getLocationFreshness(now - 11 * 60_000, true, now), 'OFFLINE');
+  assert.equal(getLocationFreshness(now - 5_000, false, now), 'OFFLINE');
+  assert.equal(getLocationFreshness(null, true, now), 'OFFLINE');
+});
+
+test('haversineDistanceKm and formatDistanceKm compute expected distances', () => {
+  assert.equal(haversineDistanceKm(22.7, 75.8, 22.7, 75.8), 0);
+  // Roughly 1 degree latitude ~= 111.2 km
+  const approxDegLatKm = haversineDistanceKm(22, 75, 23, 75);
+  assert.ok(approxDegLatKm > 110 && approxDegLatKm < 112);
+  assert.equal(formatDistanceKm(0.45), '450 m');
+  assert.equal(formatDistanceKm(3.26), '3.3 km');
+});
+
+test('shouldThrottleLocationWrite protects Firestore write quota while allowing movement and interval updates', () => {
+  const t0 = 1_700_000_000_000;
+  assert.equal(shouldThrottleLocationWrite(null, 22.7, 75.8, t0), false);
+  assert.equal(
+    shouldThrottleLocationWrite({ lat: 22.7, lng: 75.8, sentAtMs: t0 }, 22.7, 75.8, t0 + 2000),
+    true,
+  );
+  assert.equal(
+    shouldThrottleLocationWrite({ lat: 22.7, lng: 75.8, sentAtMs: t0 }, 22.7, 75.8, t0 + 5000),
+    false,
+  );
+  assert.equal(
+    shouldThrottleLocationWrite({ lat: 22.7, lng: 75.8, sentAtMs: t0 }, 22.701, 75.8, t0 + 1000),
+    false,
+  );
+});
+
+test('formatRelativeAge produces clean human-readable timestamps', () => {
+  const now = 1_700_000_000_000;
+  assert.equal(formatRelativeAge(null, now), 'No signal yet');
+  assert.equal(formatRelativeAge(now - 4_000, now), 'Just now');
+  assert.equal(formatRelativeAge(now - 42_000, now), '42s ago');
+  assert.equal(formatRelativeAge(now - 5 * 60_000, now), '5m ago');
+  assert.equal(formatRelativeAge(now - 2 * 60 * 60_000, now), '2h ago');
+});
+

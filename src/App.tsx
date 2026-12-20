@@ -8,8 +8,10 @@ import {
   FileCheck2,
   LayoutDashboard,
   LogOut,
+  MapPin,
   Menu,
   QrCode,
+  Radio,
   Route as RouteIcon,
   Settings,
   Users,
@@ -26,6 +28,7 @@ import {
   fetchAuditLogs,
   fetchBuses,
   fetchNotifications,
+  fetchOwnStaffRecord,
   fetchRoutes,
   fetchStaffMembers,
   fetchStudentApplications,
@@ -67,6 +70,7 @@ import {
   AdminSettingsView,
   AdminStudentsView,
 } from './components/AdminPassesReportsSettings';
+import { LiveBusTrackingView } from './components/LiveBusTracking';
 
 type ViewKey =
   | 'home'
@@ -74,13 +78,16 @@ type ViewKey =
   | 'verify'
   | 'auth'
   | 'student-dashboard'
+  | 'student-tracking'
   | 'apply'
   | 'applications'
   | 'my-pass'
   | 'profile'
   | 'notifications'
   | 'staff-verify'
+  | 'staff-tracking'
   | 'admin-dashboard'
+  | 'admin-tracking'
   | 'admin-applications'
   | 'admin-buses'
   | 'admin-routes'
@@ -121,11 +128,13 @@ export default function App() {
   const [allApps, setAllApps] = useState<ApplicationRecord[]>([]);
   const [allPasses, setAllPasses] = useState<BusPassRecord[]>([]);
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
+  const [ownStaffRecord, setOwnStaffRecord] = useState<StaffMember | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   const pushToast = useCallback((kind: 'success' | 'error' | 'info', text: string) => {
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -165,6 +174,13 @@ export default function App() {
         setStudentApps(myApps);
         setStudentPasses(myPasses);
         setNotifications(myNotifs);
+
+        if (role === 'STAFF') {
+          const ownStaff = await fetchOwnStaffRecord(userObj.uid);
+          setOwnStaffRecord(ownStaff);
+        } else {
+          setOwnStaffRecord(null);
+        }
 
         if (role === 'ADMIN') {
           const [stus, apps, passes, staffList, logs] = await Promise.all([
@@ -211,6 +227,12 @@ export default function App() {
   }, [loadPublicCatalog]);
 
   useEffect(() => {
+    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
+
+  useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (!user) {
@@ -222,6 +244,7 @@ export default function App() {
         setAllStudents([]);
         setAllApps([]);
         setAllPasses([]);
+        setOwnStaffRecord(null);
         setAuthReady(true);
         return;
       }
@@ -265,6 +288,7 @@ export default function App() {
       target === 'profile' ||
       target === 'notifications' ||
       target === 'staff-verify' ||
+      target === 'staff-tracking' ||
       target.startsWith('admin-');
 
     if (requiresAuth && (!firebaseUser || !account)) {
@@ -278,7 +302,7 @@ export default function App() {
       return;
     }
 
-    if (target === 'staff-verify' && effectiveRole !== 'STAFF' && effectiveRole !== 'ADMIN') {
+    if ((target === 'staff-verify' || target === 'staff-tracking') && effectiveRole !== 'STAFF' && effectiveRole !== 'ADMIN') {
       pushToast('error', 'Transportation staff authorization is required.');
       setView(getDefaultViewForRole(effectiveRole));
       return;
@@ -304,12 +328,14 @@ export default function App() {
       view === 'profile' ||
       view === 'notifications' ||
       view === 'staff-verify' ||
+      view === 'staff-tracking' ||
       view.startsWith('admin-'));
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
   const studentNavItems: { view: ViewKey; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
     { view: 'student-dashboard', label: 'Dashboard', Icon: LayoutDashboard },
+    { view: 'student-tracking', label: 'Live Bus Tracking', Icon: MapPin },
     { view: 'routes', label: 'Bus Routes', Icon: RouteIcon },
     { view: 'apply', label: 'Apply for Pass', Icon: FileCheck2 },
     { view: 'applications', label: 'Application Status', Icon: ClipboardList },
@@ -320,6 +346,7 @@ export default function App() {
 
   const adminNavItems: { view: ViewKey; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
     { view: 'admin-dashboard', label: 'Admin Dashboard', Icon: LayoutDashboard },
+    { view: 'admin-tracking', label: 'Live Fleet Map', Icon: MapPin },
     { view: 'admin-applications', label: 'Applications', Icon: ClipboardList },
     { view: 'admin-passes', label: 'Issued Passes', Icon: CreditCard },
     { view: 'admin-buses', label: 'Manage Buses', Icon: Bus },
@@ -331,6 +358,7 @@ export default function App() {
   ];
 
   const staffNavItems: { view: ViewKey; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
+    { view: 'staff-tracking', label: 'Share Bus GPS', Icon: Radio },
     { view: 'staff-verify', label: 'Verify Pass & Fleet', Icon: QrCode },
     { view: 'routes', label: 'Active Routes', Icon: RouteIcon },
     { view: 'profile', label: 'My Profile', Icon: UserIcon },
@@ -346,6 +374,22 @@ export default function App() {
   return (
     <ErrorBoundary>
       <div className="min-h-screen bg-[#080B18] text-white bg-circuit-grid flex flex-col">
+        {gmpQuotaExceeded && (
+          <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm no-print">
+            <span>
+              Google Maps Platform quota reached. If you are the app owner, visit{' '}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold text-amber-950 hover:text-amber-800"
+              >
+                maps developer site
+              </a>{' '}
+              for instructions to update your account.
+            </span>
+          </div>
+        )}
         {/* Top Bar (3-zone contract on public pages; clean portal header when signed into workspace) */}
         <header className="sticky top-0 z-40 bg-[#080B18]/90 backdrop-blur-md border-b border-[#AAB4CC]/15 no-print">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
@@ -588,6 +632,17 @@ export default function App() {
                   onNavigate={navigateTo}
                 />
               )}
+              {view === 'student-tracking' && (
+                <LiveBusTrackingView
+                  mode="STUDENT"
+                  account={account}
+                  userRole={effectiveRole}
+                  buses={buses}
+                  routes={routes}
+                  studentPasses={studentPasses}
+                  onNotify={pushToast}
+                />
+              )}
               {view === 'apply' && (
                 <ApplyPassForm
                   account={account}
@@ -639,6 +694,17 @@ export default function App() {
                   buses={buses}
                 />
               )}
+              {view === 'staff-tracking' && (
+                <LiveBusTrackingView
+                  mode="STAFF"
+                  account={account}
+                  userRole={effectiveRole}
+                  buses={buses}
+                  routes={routes}
+                  staffRecord={ownStaffRecord}
+                  onNotify={pushToast}
+                />
+              )}
               {view === 'admin-dashboard' && (
                 <AdminDashboard
                   account={account}
@@ -649,6 +715,16 @@ export default function App() {
                   passes={allPasses}
                   onNavigate={navigateTo}
                   onRefreshAll={refreshAllData}
+                  onNotify={pushToast}
+                />
+              )}
+              {view === 'admin-tracking' && (
+                <LiveBusTrackingView
+                  mode="ADMIN"
+                  account={account}
+                  userRole={effectiveRole}
+                  buses={buses}
+                  routes={routes}
                   onNotify={pushToast}
                 />
               )}

@@ -201,6 +201,28 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["monthlyFee", "semesterFee", "annualFee", "maxUploadSizeMb", "requiredDocumentTypes", "expiryReminderDays", "supportEmail", "supportPhone", "updatedAt"]
+    },
+    "BusLocation": {
+      "title": "BusLocation",
+      "description": "Latest live mobile GPS position broadcast by an authorized driver, conductor, or admin for a fleet bus.",
+      "type": "object",
+      "properties": {
+        "busId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "busNumber": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "routeId": { "type": "string", "maxLength": 128 },
+        "routeName": { "type": "string", "maxLength": 120 },
+        "driverUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "driverName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "accuracyM": { "type": "number" },
+        "speedKmh": { "type": "number" },
+        "headingDeg": { "type": "number" },
+        "isSharing": { "type": "boolean" },
+        "startedAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["busId", "busNumber", "routeId", "routeName", "driverUid", "driverName", "lat", "lng", "accuracyM", "speedKmh", "headingDeg", "isSharing", "startedAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -247,6 +269,10 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/SystemSettings" },
       "description": "System configuration document (`public_config`)."
+    },
+    "/bus_locations/{busId}": {
+      "schema": { "$ref": "#/entities/BusLocation" },
+      "description": "Real-time GPS coordinates per fleet bus, overwritten in place by authorized staff or admin."
     }
   }
 }
