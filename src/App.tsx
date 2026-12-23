@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Bell,
@@ -57,8 +57,6 @@ import type {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ConfirmModal, ToastBanner, type ToastMessage } from './components/StatusText';
 import { PublicHome } from './components/PublicHome';
-import { RoutesExplorer } from './components/RoutesExplorer';
-import { PassVerifyView } from './components/PassVerifyView';
 import { AuthOnboardingView } from './components/AuthOnboardingView';
 import { ApplyPassForm, StudentDashboard } from './components/StudentDashboardAndApply';
 import {
@@ -67,16 +65,47 @@ import {
   NotificationsView,
   StudentProfileView,
 } from './components/StudentPassAndStatus';
-import { AdminApplications, AdminDashboard } from './components/AdminDashboardAndApps';
-import { AdminBusesView, AdminRoutesView } from './components/AdminFleetAndRoutes';
-import {
-  AdminPassesView,
-  AdminReportsView,
-  AdminSettingsView,
-  AdminStudentsView,
-} from './components/AdminPassesReportsSettings';
-import { LiveBusTrackingView } from './components/LiveBusTracking';
-import { AdminHelpdeskView } from './components/AdminHelpdeskView';
+
+// Lazy-loaded heavy route, admin, compliance, and Google Maps bundles
+const RoutesExplorer = lazy(() =>
+  import('./components/RoutesExplorer').then((m) => ({ default: m.RoutesExplorer })),
+);
+const PassVerifyView = lazy(() =>
+  import('./components/PassVerifyView').then((m) => ({ default: m.PassVerifyView })),
+);
+const LiveBusTrackingView = lazy(() =>
+  import('./components/LiveBusTracking').then((m) => ({ default: m.LiveBusTrackingView })),
+);
+const AdminDashboard = lazy(() =>
+  import('./components/AdminDashboardAndApps').then((m) => ({ default: m.AdminDashboard })),
+);
+const AdminApplications = lazy(() =>
+  import('./components/AdminDashboardAndApps').then((m) => ({ default: m.AdminApplications })),
+);
+const AdminBusesView = lazy(() =>
+  import('./components/AdminFleetAndRoutes').then((m) => ({ default: m.AdminBusesView })),
+);
+const AdminRoutesView = lazy(() =>
+  import('./components/AdminFleetAndRoutes').then((m) => ({ default: m.AdminRoutesView })),
+);
+const AdminPassesView = lazy(() =>
+  import('./components/AdminPassesReportsSettings').then((m) => ({ default: m.AdminPassesView })),
+);
+const AdminReportsView = lazy(() =>
+  import('./components/AdminPassesReportsSettings').then((m) => ({ default: m.AdminReportsView })),
+);
+const AdminSettingsView = lazy(() =>
+  import('./components/AdminPassesReportsSettings').then((m) => ({ default: m.AdminSettingsView })),
+);
+const AdminStudentsView = lazy(() =>
+  import('./components/AdminPassesReportsSettings').then((m) => ({ default: m.AdminStudentsView })),
+);
+const AdminHelpdeskView = lazy(() =>
+  import('./components/AdminHelpdeskView').then((m) => ({ default: m.AdminHelpdeskView })),
+);
+const AdminComplianceAndRoster = lazy(() =>
+  import('./components/AdminComplianceAndRoster').then((m) => ({ default: m.AdminComplianceAndRoster })),
+);
 
 type ViewKey =
   | 'home'
@@ -661,6 +690,13 @@ export default function App() {
             </aside>
 
             <main className="md:col-span-9 min-w-0">
+              <Suspense
+                fallback={
+                  <div className="bg-[#10162B] border border-[#AAB4CC]/15 rounded-xl p-8 text-sm text-[#AAB4CC]">
+                    Loading module...
+                  </div>
+                }
+              >
               {view === 'student-dashboard' && (
                 <StudentDashboard
                   account={account}
@@ -783,12 +819,19 @@ export default function App() {
                 />
               )}
               {view === 'admin-buses' && (
-                <AdminBusesView
-                  account={account}
-                  buses={buses}
-                  onRefreshAll={refreshAllData}
-                  onNotify={pushToast}
-                />
+                <div className="space-y-10">
+                  <AdminBusesView
+                    account={account}
+                    buses={buses}
+                    onRefreshAll={refreshAllData}
+                    onNotify={pushToast}
+                  />
+                  <AdminComplianceAndRoster
+                    account={account}
+                    buses={buses}
+                    onNotify={pushToast}
+                  />
+                </div>
               )}
               {view === 'admin-routes' && (
                 <AdminRoutesView
@@ -845,10 +888,18 @@ export default function App() {
                   onNotify={pushToast}
                 />
               )}
+              </Suspense>
             </main>
           </div>
         ) : (
           <main className="flex-1">
+            <Suspense
+              fallback={
+                <div className="max-w-7xl mx-auto px-4 py-12 text-sm text-[#AAB4CC]">
+                  Loading view...
+                </div>
+              }
+            >
             {view === 'home' && (
               <PublicHome
                 routes={routes}
@@ -919,6 +970,7 @@ export default function App() {
                 onNotify={pushToast}
               />
             )}
+            </Suspense>
           </main>
         )}
 

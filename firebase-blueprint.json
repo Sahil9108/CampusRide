@@ -258,6 +258,19 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "email", "message", "status", "createdAt", "updatedAt"]
+    },
+    "BusCompliance": {
+      "title": "BusCompliance",
+      "description": "Statutory compliance document expiry dates for a fleet bus.",
+      "type": "object",
+      "properties": {
+        "fitnessValidUntil": { "type": "string", "maxLength": 20 },
+        "insuranceValidUntil": { "type": "string", "maxLength": 20 },
+        "pucValidUntil": { "type": "string", "maxLength": 20 },
+        "driverLicenseValidUntil": { "type": "string", "maxLength": 20 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fitnessValidUntil", "insuranceValidUntil", "pucValidUntil", "driverLicenseValidUntil", "updatedAt"]
     }
   },
   "firestore": {
@@ -316,6 +329,10 @@
     "/helpdesk_inquiries/{inquiryId}": {
       "schema": { "$ref": "#/entities/HelpdeskInquiry" },
       "description": "Public helpdesk inquiries reviewed and resolved by administrators."
+    },
+    "/bus_compliance/{busId}": {
+      "schema": { "$ref": "#/entities/BusCompliance" },
+      "description": "Statutory fitness, insurance, PUC, and driver license expiry records per fleet bus."
     }
   }
 }

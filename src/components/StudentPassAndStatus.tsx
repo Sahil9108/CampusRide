@@ -9,7 +9,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { computeEffectivePassStatus, sanitizeImageUrl } from '../lib/cbpms-logic';
-import defaultAvatarImg from '../assets/images/default_student_avatar_1797446827978.jpg';
+import defaultAvatarImg from '../assets/images/default_student_avatar_1797446827978.webp';
 import {
   cancelOwnApplication,
   markAllNotificationsRead,

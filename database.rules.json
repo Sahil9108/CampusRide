@@ -1,0 +1,17 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "liveBuses": {
+      "$busId": {
+        ".read": "auth != null && auth.token.email_verified == true",
+        "sources": {
+          "$role": {
+            ".validate": "$role === 'driver' || $role === 'conductor'",
+            ".write": "auth != null && auth.token.email_verified == true && (auth.token.role === 'admin' || (auth.token.role === $role && (auth.token.assignedBusIds == null || newData.child('busId').val() == $busId))) && (!newData.exists() || (newData.hasChildren(['sourceRole', 'busId', 'busNumber', 'uid', 'lat', 'lng', 'accuracyMeters', 'speedKmh', 'tripActive', 'updatedAtMs']) && newData.child('sourceRole').val() === $role && newData.child('busId').val() === $busId && newData.child('uid').val() === auth.uid && newData.child('lat').isNumber() && newData.child('lat').val() >= -90 && newData.child('lat').val() <= 90 && newData.child('lng').isNumber() && newData.child('lng').val() >= -180 && newData.child('lng').val() <= 180 && newData.child('accuracyMeters').isNumber() && newData.child('accuracyMeters').val() >= 0 && newData.child('accuracyMeters').val() <= 50000 && newData.child('speedKmh').isNumber() && newData.child('speedKmh').val() >= 0 && newData.child('speedKmh').val() <= 140 && newData.child('tripActive').isBoolean() && newData.child('updatedAtMs').isNumber()))"
+          }
+        }
+      }
+    }
+  }
+}

@@ -6,3 +6,12 @@ coverage/
 *.log
 .env*
 !.env.example
+.aistudio/
+.playwright-cli/
+.gmp_cache/
+functions/lib/
+functions/node_modules/
+firebase-debug.log*
+firestore-debug.log*
+database-debug.log*
+ui-debug.log*

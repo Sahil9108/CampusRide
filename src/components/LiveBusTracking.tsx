@@ -30,11 +30,15 @@ import {
   validateCoordinates,
 } from '../lib/cbpms-logic';
 import {
-  getBusFromDatabase,
-  publishBusLocation,
+  pickActiveBusPing,
+} from '../lib/cbpms-production';
+import {
   seedSampleFleetAndRoutes,
   subscribeToBusLocations,
 } from '../services/firestore-service';
+import { subscribeToDualSourcePings } from '../services/production-service';
+import { useStaffLocationBroadcaster } from '../hooks/useStaffLocationBroadcaster';
+import type { LiveSourcePing, TelemetrySourceRole } from '../types/production';
 import type {
   BusLocationRecord,
   BusPassRecord,
@@ -159,12 +163,39 @@ function BusAdvancedMarker({
   const [markerRef, marker] = useAdvancedMarkerRef();
   const style = FRESHNESS_STYLES[freshness];
   const updatedMs = extractTimestampMs(location.updatedAt);
+  const [renderedPos, setRenderedPos] = useState({ lat: location.lat, lng: location.lng });
+  const prevPosRef = useRef({ lat: location.lat, lng: location.lng });
+
+  useEffect(() => {
+    const start = prevPosRef.current;
+    const end = { lat: location.lat, lng: location.lng };
+    if (start.lat === end.lat && start.lng === end.lng) return;
+
+    const durationMs = 600;
+    const startMs = performance.now();
+    let rafId = 0;
+
+    const step = (ts: number) => {
+      const t = Math.min(1, (ts - startMs) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const lat = start.lat + (end.lat - start.lat) * eased;
+      const lng = start.lng + (end.lng - start.lng) * eased;
+      setRenderedPos({ lat, lng });
+      if (t < 1) {
+        rafId = requestAnimationFrame(step);
+      } else {
+        prevPosRef.current = end;
+      }
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [location.lat, location.lng]);
 
   return (
     <>
       <AdvancedMarker
         ref={markerRef}
-        position={{ lat: location.lat, lng: location.lng }}
+        position={renderedPos}
         title={`${location.busNumber} (${style.text})`}
         onClick={onSelect}
         zIndex={freshness === 'LIVE' ? 30 : freshness === 'STALE' ? 20 : 10}
@@ -241,6 +272,7 @@ export function DriverLocationBroadcaster({
   onNotify,
 }: DriverLocationBroadcasterProps) {
   const [seedingFleet, setSeedingFleet] = useState(false);
+  const [sourceRole, setSourceRole] = useState<TelemetrySourceRole>('driver');
 
   const eligibleBuses = useMemo(() => {
     if (userRole === 'ADMIN') return buses;
@@ -252,26 +284,6 @@ export function DriverLocationBroadcaster({
   }, [assignedBusNumbers, buses, userRole]);
 
   const [selectedBusId, setSelectedBusId] = useState('');
-  const [isSharing, setIsSharing] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [stopping, setStopping] = useState(false);
-  const [lastError, setLastError] = useState('');
-  const [writesSent, setWritesSent] = useState(0);
-  const [lastTelemetry, setLastTelemetry] = useState<{
-    lat: number;
-    lng: number;
-    accuracyM: number;
-    speedKmh: number;
-    headingDeg: number;
-    sentAtMs: number;
-  } | null>(null);
-
-  const watchIdRef = useRef<number | null>(null);
-  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
-  const lastSentRef = useRef<{ lat: number; lng: number; sentAtMs: number } | null>(null);
-  const startedAtRef = useRef<string>('');
-  const activeBusRef = useRef<{ bus: BusRecord; route?: RouteRecord } | null>(null);
-  const isMountedRef = useRef(true);
 
   useEffect(() => {
     if (!selectedBusId && eligibleBuses.length > 0) {
@@ -287,70 +299,26 @@ export function DriverLocationBroadcaster({
     return routes.find((r) => r.busId === selectedBus.id || r.busNumber === selectedBus.busNumber);
   }, [routes, selectedBus]);
 
-  const releaseWakeLock = useCallback(async () => {
-    if (wakeLockRef.current) {
-      try {
-        await wakeLockRef.current.release();
-      } catch {
-        // Ignore Wake Lock release errors
-      }
-      wakeLockRef.current = null;
-    }
-  }, []);
-
-  const clearWatcher = useCallback(() => {
-    if (watchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-      clearWatcher();
-      void releaseWakeLock();
-    };
-  }, [clearWatcher, releaseWakeLock]);
-
-  const handleStopSharing = useCallback(async () => {
-    setStopping(true);
-    clearWatcher();
-    await releaseWakeLock();
-
-    const active = activeBusRef.current;
-    const last = lastSentRef.current;
-    if (active && last && validateCoordinates(last.lat, last.lng)) {
-      try {
-        await publishBusLocation({
-          busId: active.bus.id,
-          busNumber: active.bus.busNumber,
-          routeId: active.route?.id ?? '',
-          routeName: active.route?.routeName ?? '',
-          driverUid: account.uid,
-          driverName: account.fullName,
-          lat: last.lat,
-          lng: last.lng,
-          accuracyM: lastTelemetry?.accuracyM ?? 0,
-          speedKmh: 0,
-          headingDeg: -1,
-          isSharing: false,
-          startedAt: startedAtRef.current || new Date().toISOString(),
-        });
-      } catch {
-        // Silent best-effort mark offline
-      }
-    }
-
-    activeBusRef.current = null;
-    lastSentRef.current = null;
-    if (isMountedRef.current) {
-      setIsSharing(false);
-      setStopping(false);
-      onNotify('info', 'Live GPS sharing stopped.');
-    }
-  }, [account.fullName, account.uid, clearWatcher, lastTelemetry?.accuracyM, onNotify, releaseWakeLock]);
+  const {
+    tripActive: isSharing,
+    starting,
+    stopping,
+    lastError,
+    setLastError,
+    writesSent,
+    filteredCount,
+    lastTelemetry,
+    startTrip: handleStartSharing,
+    stopTrip: handleStopSharing,
+  } = useStaffLocationBroadcaster({
+    account,
+    userRole,
+    sourceRole,
+    assignedBusNumbers,
+    selectedBus,
+    linkedRoute,
+    onNotify,
+  });
 
   const handleInitializeFleet = useCallback(async () => {
     setSeedingFleet(true);
@@ -368,153 +336,7 @@ export function DriverLocationBroadcaster({
     } finally {
       setSeedingFleet(false);
     }
-  }, [account.email, account.uid, onNotify, onRefreshAll]);
-
-  const handleStartSharing = useCallback(async () => {
-    if (!selectedBus) {
-      setLastError('Select a bus before starting location sharing.');
-      return;
-    }
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setLastError('This browser does not support mobile GPS geolocation.');
-      return;
-    }
-    if (typeof window !== 'undefined' && !window.isSecureContext) {
-      setLastError('Live GPS requires a secure HTTPS connection.');
-      return;
-    }
-
-    setLastError('');
-    setStarting(true);
-
-    // Pre-flight check: verify the bus document exists in Firestore and matches staff assignment
-    const dbBus = await getBusFromDatabase(selectedBus.id);
-    if (!dbBus) {
-      const msg =
-        userRole === 'ADMIN'
-          ? `Bus ${selectedBus.busNumber} is not saved in the database yet. Click "Initialize Fleet in Database" above and try again.`
-          : `Bus ${selectedBus.busNumber} has not been initialized in the database yet. Ask an administrator to open Admin Portal and click "Initialize Fleet in Database".`;
-      setStarting(false);
-      setLastError(msg);
-      onNotify('error', msg);
-      return;
-    }
-
-    if (userRole === 'STAFF' && !assignedBusNumbers.includes(dbBus.busNumber)) {
-      const caseMatch = assignedBusNumbers.some(
-        (n) => n.trim().toUpperCase() === dbBus.busNumber.trim().toUpperCase(),
-      );
-      const msg = caseMatch
-        ? `Assigned bus formatting mismatch (${assignedBusNumbers.join(', ')} vs ${dbBus.busNumber}). Ask an admin to click Edit Buses → Save in Settings & Logs.`
-        : `Your staff account is not actively assigned to ${dbBus.busNumber}. Ask an admin to assign ${dbBus.busNumber} in Settings & Logs.`;
-      setStarting(false);
-      setLastError(msg);
-      onNotify('error', msg);
-      return;
-    }
-
-    const verifiedBus: BusRecord = { ...selectedBus, busNumber: dbBus.busNumber };
-    setWritesSent(0);
-    lastSentRef.current = null;
-    startedAtRef.current = new Date().toISOString();
-    activeBusRef.current = { bus: verifiedBus, route: linkedRoute };
-
-    // Opportunistic screen wake lock so phone stays awake while driving
-    try {
-      const navWithWakeLock = navigator as Navigator & {
-        wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
-      };
-      if (navWithWakeLock.wakeLock) {
-        wakeLockRef.current = await navWithWakeLock.wakeLock.request('screen');
-      }
-    } catch {
-      // Unsupported or blocked by browser power policy
-    }
-
-    const watchId = navigator.geolocation.watchPosition(
-      (position) => {
-        if (!isMountedRef.current) return;
-        const { latitude, longitude, accuracy, speed, heading } = position.coords;
-        if (!validateCoordinates(latitude, longitude)) return;
-
-        const nowMs = Date.now();
-        const speedKmh = typeof speed === 'number' && Number.isFinite(speed) && speed >= 0 ? speed * 3.6 : 0;
-        const headingDeg = typeof heading === 'number' && Number.isFinite(heading) && heading >= 0 && heading <= 360 ? heading : -1;
-
-        setStarting(false);
-        setIsSharing(true);
-
-        if (shouldThrottleLocationWrite(lastSentRef.current, latitude, longitude, nowMs)) {
-          return;
-        }
-
-        lastSentRef.current = { lat: latitude, lng: longitude, sentAtMs: nowMs };
-        setLastTelemetry({
-          lat: latitude,
-          lng: longitude,
-          accuracyM: Math.round(accuracy || 0),
-          speedKmh: Math.round(speedKmh * 10) / 10,
-          headingDeg: headingDeg >= 0 ? Math.round(headingDeg) : -1,
-          sentAtMs: nowMs,
-        });
-
-        void publishBusLocation({
-          busId: verifiedBus.id,
-          busNumber: verifiedBus.busNumber,
-          routeId: linkedRoute?.id ?? '',
-          routeName: linkedRoute?.routeName ?? '',
-          driverUid: account.uid,
-          driverName: account.fullName,
-          lat: latitude,
-          lng: longitude,
-          accuracyM: accuracy || 0,
-          speedKmh,
-          headingDeg,
-          isSharing: true,
-          startedAt: startedAtRef.current,
-        })
-          .then(() => {
-            if (isMountedRef.current) {
-              setWritesSent((c) => c + 1);
-            }
-          })
-          .catch((err: unknown) => {
-            const msg = err instanceof Error ? err.message : String(err);
-            clearWatcher();
-            void releaseWakeLock();
-            activeBusRef.current = null;
-            if (isMountedRef.current) {
-              setIsSharing(false);
-              setStarting(false);
-              const friendly = msg.includes('permission') || msg.includes('insufficient')
-                ? 'Permission denied by database rules. Make sure this bus is initialized in Manage Buses (Admin) and assigned to your staff account.'
-                : 'Could not publish GPS update to CampusRide. Check your internet connection and try again.';
-              setLastError(friendly);
-              onNotify('error', friendly);
-            }
-          });
-      },
-      (geoErr) => {
-        if (!isMountedRef.current) return;
-        const msg = getGeolocationErrorMessage(geoErr);
-        setLastError(msg);
-        setStarting(false);
-        if (geoErr.code === geoErr.PERMISSION_DENIED) {
-          clearWatcher();
-          void releaseWakeLock();
-          setIsSharing(false);
-          activeBusRef.current = null;
-        }
-      },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 5000,
-        timeout: 15000,
-      },
-    );
-
-    watchIdRef.current = watchId;
-  }, [account.fullName, account.uid, assignedBusNumbers, clearWatcher, linkedRoute, onNotify, releaseWakeLock, selectedBus, userRole]);
+  }, [account.email, account.uid, onNotify, onRefreshAll, setLastError]);
 
   if (!canRoleShareBusLocation(userRole)) {
     return (
@@ -542,20 +364,57 @@ export function DriverLocationBroadcaster({
           <div className="flex items-center gap-2">
             <Radio className={`w-4 h-4 ${isSharing ? 'text-[#22C55E]' : 'text-[#00E5FF]'}`} />
             <h2 className="font-display text-lg font-semibold text-white">
-              Driver / Conductor Mobile GPS Broadcaster
+              Dual-Phone Mobile GPS Broadcaster
             </h2>
           </div>
           <p className="text-xs text-[#AAB4CC] max-w-2xl">
-            Broadcast this bus&apos;s live location from your phone&apos;s GPS so students and administrators can track arrival in real time. Updates are sent automatically every 5 seconds while moving.
+            Driver phone is primary; Conductor phone automatically takes over if the driver signal drops (&gt;30s) or loses accuracy. Noisy fixes (&gt;150m accuracy or &gt;140 km/h spikes) are filtered automatically.
           </p>
         </div>
-        <span
-          className={`font-mono-tabular text-xs font-semibold tracking-wider uppercase ${
-            isSharing ? 'text-[#22C55E]' : starting ? 'text-[#F59E0B]' : 'text-[#AAB4CC]'
+        <div className="flex flex-col items-end gap-1">
+          <span
+            className={`font-mono-tabular text-xs font-semibold tracking-wider uppercase ${
+              isSharing ? 'text-[#22C55E]' : starting ? 'text-[#F59E0B]' : 'text-[#AAB4CC]'
+            }`}
+          >
+            {isSharing ? 'TRIP ACTIVE' : starting ? 'ACQUIRING GPS' : 'STANDBY'}
+          </span>
+          {lastTelemetry && (
+            <span className="text-[10px] font-mono-tabular text-[#00E5FF]">
+              {lastTelemetry.transport} · {sourceRole === 'driver' ? 'PRIMARY' : 'BACKUP'}
+              {filteredCount > 0 ? ` · ${filteredCount} filtered` : ''}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Source Role Selector (Driver Primary vs Conductor Fallback) */}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="text-[#AAB4CC] mr-1">This phone belongs to:</span>
+        <button
+          type="button"
+          disabled={isSharing || starting}
+          onClick={() => setSourceRole('driver')}
+          className={`px-3 py-1.5 rounded-lg font-semibold transition-colors disabled:opacity-60 ${
+            sourceRole === 'driver'
+              ? 'bg-[#00E5FF] text-[#080B18]'
+              : 'bg-[#080B18] border border-[#AAB4CC]/20 text-[#AAB4CC] hover:text-white'
           }`}
         >
-          {isSharing ? 'BROADCASTING' : starting ? 'ACQUIRING GPS' : 'STANDBY'}
-        </span>
+          Driver (Primary)
+        </button>
+        <button
+          type="button"
+          disabled={isSharing || starting}
+          onClick={() => setSourceRole('conductor')}
+          className={`px-3 py-1.5 rounded-lg font-semibold transition-colors disabled:opacity-60 ${
+            sourceRole === 'conductor'
+              ? 'bg-[#00E5FF] text-[#080B18]'
+              : 'bg-[#080B18] border border-[#AAB4CC]/20 text-[#AAB4CC] hover:text-white'
+          }`}
+        >
+          Conductor (Backup)
+        </button>
       </div>
 
       {!fleetInDatabase && (
@@ -716,6 +575,9 @@ export function LiveBusTrackingView({
     mode === 'STAFF' && canBroadcast ? 'broadcast' : 'map',
   );
   const [locations, setLocations] = useState<BusLocationRecord[]>([]);
+  const [rtdbSources, setRtdbSources] = useState<
+    Record<string, { driver?: LiveSourcePing; conductor?: LiveSourcePing }>
+  >({});
   const [subscriptionError, setSubscriptionError] = useState('');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -739,7 +601,7 @@ export function LiveBusTrackingView({
   const [locatingViewer, setLocatingViewer] = useState(false);
 
   useEffect(() => {
-    const unsub = subscribeToBusLocations(
+    const unsubFirestore = subscribeToBusLocations(
       (records) => {
         setLocations(records);
         setSubscriptionError('');
@@ -749,24 +611,61 @@ export function LiveBusTrackingView({
         setSubscriptionError('Unable to load live bus locations right now.');
       },
     );
-    return unsub;
+    const unsubRtdb = subscribeToDualSourcePings((sources) => {
+      setRtdbSources(sources);
+    });
+    return () => {
+      unsubFirestore();
+      if (unsubRtdb) unsubRtdb();
+    };
   }, []);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
-    }, 15_000);
+    }, 10_000);
     return () => window.clearInterval(timer);
   }, []);
 
-  // Index latest locations by busId (using plain Record to avoid shadowing global Map)
+  // Merge dual-phone RTDB arbitrated pings over Firestore fallback pings
+  const effectiveLocations = useMemo(() => {
+    const byBusId: Record<string, BusLocationRecord> = {};
+    for (const loc of locations) {
+      byBusId[loc.busId] = loc;
+    }
+    for (const [busId, src] of Object.entries(rtdbSources)) {
+      const arbitrated = pickActiveBusPing(busId, src.driver, src.conductor, nowMs);
+      if (arbitrated.active) {
+        const p = arbitrated.active;
+        byBusId[busId] = {
+          busId: p.busId,
+          busNumber: p.busNumber,
+          routeId: p.routeId,
+          routeName: p.routeName,
+          driverUid: p.uid,
+          driverName: `${p.displayName} · ${arbitrated.sourceLabel}${arbitrated.stale ? ` (Signal lost ${arbitrated.signalAgeSec}s ago)` : ''}`,
+          lat: p.lat,
+          lng: p.lng,
+          accuracyM: p.accuracyMeters,
+          speedKmh: p.speedKmh,
+          headingDeg: p.headingDeg,
+          isSharing: p.tripActive,
+          startedAt: new Date(p.updatedAtMs).toISOString(),
+          updatedAt: p.updatedAtMs,
+        };
+      }
+    }
+    return Object.values(byBusId);
+  }, [locations, nowMs, rtdbSources]);
+
+  // Index latest arbitrated locations by busId (using plain Record to avoid shadowing global Map)
   const locationByBusId = useMemo(() => {
     const map: Record<string, BusLocationRecord> = {};
-    for (const loc of locations) {
+    for (const loc of effectiveLocations) {
       map[loc.busId] = loc;
     }
     return map;
-  }, [locations]);
+  }, [effectiveLocations]);
 
   const fleetRows = useMemo(() => {
     return buses.map((bus) => {

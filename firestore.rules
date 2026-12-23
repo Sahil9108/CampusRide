@@ -39,14 +39,15 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isBootstrappedAdmin() ||
+        (isVerifiedUser() && request.auth.token.role == 'admin') ||
+        (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
     function isStaff() {
-      return isVerifiedUser() && exists(/databases/$(database)/documents/staff/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.isActive == true;
+      return (isVerifiedUser() && request.auth.token.role in ['driver', 'conductor']) ||
+        (isVerifiedUser() && exists(/databases/$(database)/documents/staff/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.isActive == true);
     }
 
     function isStaffOrAdmin() {
@@ -644,6 +645,54 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'reviewedByEmail', 'updatedAt']);
       allow delete: if isValidId(inquiryId) && isAdmin();
+    }
+
+    match /boarding_scans/{scanId} {
+      allow get, list: if isStaffOrAdmin();
+      allow create: if isValidId(scanId) && isStaffOrAdmin() &&
+        incoming().keys().hasAll(['passNumber', 'busNumber', 'scannerUid', 'scannedAtMs', 'result']) &&
+        incoming().scannerUid == request.auth.uid &&
+        incoming().passNumber is string && incoming().passNumber.size() >= 3 && incoming().passNumber.size() <= 40 &&
+        incoming().busNumber is string && incoming().busNumber.size() >= 1 && incoming().busNumber.size() <= 30 &&
+        incoming().result in ['ALLOWED', 'DENIED_INVALID', 'DENIED_EXPIRED', 'DUPLICATE_CROSS_BUS'] &&
+        incoming().scannedAtMs is number;
+      allow update, delete: if false;
+    }
+
+    match /student_roster/{enrollmentId} {
+      allow get: if isValidId(enrollmentId) && (isVerifiedUser());
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(enrollmentId) && isAdmin();
+    }
+
+    match /payment_receipts/{receiptId} {
+      allow get: if isValidId(receiptId) && (isAdmin() || (isSignedIn() && existing().studentUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().studentUid == request.auth.uid);
+      // Authoritative writes occur via Cloud Functions (Admin SDK).
+      allow create, update, delete: if false;
+    }
+
+    match /transfer_requests/{transferId} {
+      allow get: if isValidId(transferId) && (isAdmin() || (isSignedIn() && existing().studentUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().studentUid == request.auth.uid);
+      allow create: if isValidId(transferId) && isVerifiedUser() &&
+        incoming().studentUid == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(transferId) && isAdmin();
+      allow delete: if isValidId(transferId) && isAdmin();
+    }
+
+    match /bus_compliance/{busId} {
+      allow get, list: if isStaffOrAdmin();
+      allow create, update: if isValidId(busId) && isAdmin() &&
+        incoming().keys().hasAll(['fitnessValidUntil', 'insuranceValidUntil', 'pucValidUntil', 'driverLicenseValidUntil', 'updatedAt']) &&
+        incoming().fitnessValidUntil is string && incoming().fitnessValidUntil.size() <= 20 &&
+        incoming().insuranceValidUntil is string && incoming().insuranceValidUntil.size() <= 20 &&
+        incoming().pucValidUntil is string && incoming().pucValidUntil.size() <= 20 &&
+        incoming().driverLicenseValidUntil is string && incoming().driverLicenseValidUntil.size() <= 20 &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(busId) && isAdmin();
     }
   }
 }

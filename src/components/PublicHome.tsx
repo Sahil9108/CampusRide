@@ -9,8 +9,8 @@ import {
   QrCode,
   ShieldCheck,
 } from 'lucide-react';
-import heroCampusImg from '../assets/images/hero_campus_transit_1797446826596.jpg';
-import aboutFleetImg from '../assets/images/about_fleet_hub_1797446827798.jpg';
+import heroCampusImg from '../assets/images/hero_campus_transit_1797446826596.webp';
+import aboutFleetImg from '../assets/images/about_fleet_hub_1797446827798.webp';
 import { submitHelpdeskInquiry } from '../services/firestore-service';
 import type { RouteRecord, SystemSettingsRecord } from '../types/cbpms';
 
