@@ -1,0 +1,9 @@
+{
+  "name": "CampusRide · Oriental University, Indore",
+  "short_name": "CampusRide",
+  "description": "Digital bus passes, QR verification, and live fleet GPS tracking for Oriental University, Indore.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#080B18",
+  "theme_color": "#080B18"
+}

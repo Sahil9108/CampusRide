@@ -24,11 +24,13 @@ import {
   extractTimestampMs,
   formatDistanceKm,
   formatRelativeAge,
-  getLocationFreshness,
   haversineDistanceKm,
-  shouldThrottleLocationWrite,
   validateCoordinates,
 } from '../lib/cbpms-logic';
+import {
+  getDisplayTrackingStatus,
+  type DisplayTrackingStatus,
+} from '../lib/active-trip';
 import {
   pickActiveBusPing,
 } from '../lib/cbpms-production';
@@ -37,7 +39,10 @@ import {
   subscribeToBusLocations,
 } from '../services/firestore-service';
 import { subscribeToDualSourcePings } from '../services/production-service';
-import { useStaffLocationBroadcaster } from '../hooks/useStaffLocationBroadcaster';
+import {
+  useStaffLocationBroadcaster,
+  type StaffLocationBroadcasterController,
+} from '../hooks/useStaffLocationBroadcaster';
 import type { LiveSourcePing, TelemetrySourceRole } from '../types/production';
 import type {
   BusLocationRecord,
@@ -45,7 +50,6 @@ import type {
   BusRecord,
   RouteRecord,
   StaffMember,
-  TrackingFreshness,
   UserAccount,
   UserRole,
 } from '../types/cbpms';
@@ -56,7 +60,7 @@ const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undef
 const REGIONAL_FALLBACK_CENTER = { lat: 22.0, lng: 79.0 };
 const REGIONAL_FALLBACK_ZOOM = 5;
 
-const FRESHNESS_STYLES: Record<TrackingFreshness, { text: string; colorClass: string; pinBg: string; pinBorder: string; pinGlyph: string }> = {
+const FRESHNESS_STYLES: Record<DisplayTrackingStatus, { text: string; colorClass: string; pinBg: string; pinBorder: string; pinGlyph: string }> = {
   LIVE: {
     text: 'LIVE',
     colorClass: 'text-[#22C55E]',
@@ -64,8 +68,8 @@ const FRESHNESS_STYLES: Record<TrackingFreshness, { text: string; colorClass: st
     pinBorder: '#083344',
     pinGlyph: '#080B18',
   },
-  STALE: {
-    text: 'STALE',
+  ACTIVE_BG: {
+    text: 'ACTIVE (BG)',
     colorClass: 'text-[#F59E0B]',
     pinBg: '#F59E0B',
     pinBorder: '#451A03',
@@ -91,10 +95,6 @@ function getGeolocationErrorMessage(error: GeolocationPositionError): string {
     default:
       return 'Unable to read device location.';
   }
-}
-
-interface WakeLockSentinelLike {
-  release: () => Promise<void>;
 }
 
 interface MapCameraControllerProps {
@@ -145,7 +145,7 @@ function MapCameraController({
 
 interface BusAdvancedMarkerProps {
   location: BusLocationRecord;
-  freshness: TrackingFreshness;
+  freshness: DisplayTrackingStatus;
   nowMs: number;
   selected: boolean;
   onSelect: () => void;
@@ -198,7 +198,7 @@ function BusAdvancedMarker({
         position={renderedPos}
         title={`${location.busNumber} (${style.text})`}
         onClick={onSelect}
-        zIndex={freshness === 'LIVE' ? 30 : freshness === 'STALE' ? 20 : 10}
+        zIndex={freshness === 'LIVE' ? 30 : freshness === 'ACTIVE_BG' ? 20 : 10}
       >
         <Pin
           background={style.pinBg}
@@ -224,7 +224,7 @@ function BusAdvancedMarker({
                 className={`font-semibold uppercase tracking-wide ${
                   freshness === 'LIVE'
                     ? 'text-emerald-700'
-                    : freshness === 'STALE'
+                    : freshness === 'ACTIVE_BG'
                       ? 'text-amber-700'
                       : 'text-slate-500'
                 }`}
@@ -257,6 +257,11 @@ interface DriverLocationBroadcasterProps {
   routes: RouteRecord[];
   assignedBusNumbers?: string[];
   fleetInDatabase?: boolean;
+  broadcaster?: StaffLocationBroadcasterController;
+  selectedBusId?: string;
+  onSelectBusId?: (id: string) => void;
+  sourceRole?: TelemetrySourceRole;
+  onSourceRoleChange?: (role: TelemetrySourceRole) => void;
   onRefreshAll?: () => Promise<void>;
   onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
 }
@@ -268,11 +273,18 @@ export function DriverLocationBroadcaster({
   routes,
   assignedBusNumbers = [],
   fleetInDatabase = true,
+  broadcaster: externalBroadcaster,
+  selectedBusId: externalBusId,
+  onSelectBusId,
+  sourceRole: externalSourceRole,
+  onSourceRoleChange,
   onRefreshAll,
   onNotify,
 }: DriverLocationBroadcasterProps) {
   const [seedingFleet, setSeedingFleet] = useState(false);
-  const [sourceRole, setSourceRole] = useState<TelemetrySourceRole>('driver');
+  const [localSourceRole, setLocalSourceRole] = useState<TelemetrySourceRole>('driver');
+  const sourceRole = externalSourceRole ?? localSourceRole;
+  const setSourceRole = onSourceRoleChange ?? setLocalSourceRole;
 
   const eligibleBuses = useMemo(() => {
     if (userRole === 'ADMIN') return buses;
@@ -283,15 +295,17 @@ export function DriverLocationBroadcaster({
     return buses.filter((b) => assignedSet[b.busNumber.trim().toUpperCase()]);
   }, [assignedBusNumbers, buses, userRole]);
 
-  const [selectedBusId, setSelectedBusId] = useState('');
+  const [localSelectedBusId, setLocalSelectedBusId] = useState('');
+  const selectedBusId = externalBusId ?? localSelectedBusId;
+  const setSelectedBusId = onSelectBusId ?? setLocalSelectedBusId;
 
   useEffect(() => {
     if (!selectedBusId && eligibleBuses.length > 0) {
       setSelectedBusId(eligibleBuses[0].id);
-    } else if (selectedBusId && !eligibleBuses.some((b) => b.id === selectedBusId)) {
-      setSelectedBusId(eligibleBuses[0]?.id ?? '');
+    } else if (selectedBusId && eligibleBuses.length > 0 && !eligibleBuses.some((b) => b.id === selectedBusId)) {
+      setSelectedBusId(eligibleBuses[0].id);
     }
-  }, [eligibleBuses, selectedBusId]);
+  }, [eligibleBuses, selectedBusId, setSelectedBusId]);
 
   const selectedBus = eligibleBuses.find((b) => b.id === selectedBusId) ?? null;
   const linkedRoute = useMemo(() => {
@@ -299,10 +313,25 @@ export function DriverLocationBroadcaster({
     return routes.find((r) => r.busId === selectedBus.id || r.busNumber === selectedBus.busNumber);
   }, [routes, selectedBus]);
 
+  const fallbackBroadcaster = useStaffLocationBroadcaster({
+    account: externalBroadcaster ? null : account,
+    userRole,
+    sourceRole,
+    assignedBusNumbers,
+    buses,
+    routes,
+    selectedBus,
+    linkedRoute,
+    fleetInDatabase,
+    onNotify,
+  });
+
+  const activeBroadcaster = externalBroadcaster ?? fallbackBroadcaster;
   const {
     tripActive: isSharing,
     starting,
     stopping,
+    resumedFromBackground,
     lastError,
     setLastError,
     writesSent,
@@ -310,15 +339,7 @@ export function DriverLocationBroadcaster({
     lastTelemetry,
     startTrip: handleStartSharing,
     stopTrip: handleStopSharing,
-  } = useStaffLocationBroadcaster({
-    account,
-    userRole,
-    sourceRole,
-    assignedBusNumbers,
-    selectedBus,
-    linkedRoute,
-    onNotify,
-  });
+  } = activeBroadcaster;
 
   const handleInitializeFleet = useCallback(async () => {
     setSeedingFleet(true);
@@ -499,8 +520,14 @@ export function DriverLocationBroadcaster({
         </div>
       )}
 
-      <p className="text-[11px] text-[#AAB4CC]">
-        Consent notice: Location sharing is strictly opt-in and stops immediately when you tap Stop Sharing or close this page. Keep this tab open on your mobile browser while on route.
+      {resumedFromBackground && isSharing && (
+        <div className="rounded-lg border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-4 py-2.5 text-xs text-[#BAE6FD]">
+          Active trip restored automatically from your previous session. Tap <strong>Stop Sharing Location</strong> when you are done to set the bus offline.
+        </div>
+      )}
+
+      <p className="text-[11px] text-[#AAB4CC] leading-relaxed">
+        Background tracking: Switching tabs inside CampusRide keeps live GPS running continuously. Your bus remains marked <strong>Active</strong> on the website until you return and tap <strong>Stop Sharing / Turn Off</strong>, and GPS automatically resumes when you reopen CampusRide. Note: mobile browsers pause new hardware GPS fixes if the tab is completely closed—minimize your browser or add CampusRide to your home screen for uninterrupted updates.
       </p>
 
       {lastError && (
@@ -554,6 +581,11 @@ interface LiveBusTrackingViewProps {
   studentPasses?: BusPassRecord[];
   staffRecord?: StaffMember | null;
   fleetInDatabase?: boolean;
+  broadcaster?: StaffLocationBroadcasterController;
+  selectedBusId?: string;
+  onSelectBusId?: (id: string) => void;
+  sourceRole?: TelemetrySourceRole;
+  onSourceRoleChange?: (role: TelemetrySourceRole) => void;
   onRefreshAll?: () => Promise<void>;
   onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
 }
@@ -567,6 +599,11 @@ export function LiveBusTrackingView({
   studentPasses = [],
   staffRecord = null,
   fleetInDatabase = true,
+  broadcaster,
+  selectedBusId,
+  onSelectBusId,
+  sourceRole,
+  onSourceRoleChange,
   onRefreshAll,
   onNotify,
 }: LiveBusTrackingViewProps) {
@@ -672,8 +709,8 @@ export function LiveBusTrackingView({
       const route = routes.find((r) => r.busId === bus.id || r.busNumber === bus.busNumber);
       const loc = locationByBusId[bus.id] ?? null;
       const updatedMs = loc ? extractTimestampMs(loc.updatedAt) : null;
-      const freshness: TrackingFreshness = loc
-        ? getLocationFreshness(updatedMs, loc.isSharing, nowMs)
+      const freshness: DisplayTrackingStatus = loc
+        ? getDisplayTrackingStatus(updatedMs, loc.isSharing, nowMs)
         : 'OFFLINE';
       return { bus, route, loc, updatedMs, freshness };
     });
@@ -692,15 +729,15 @@ export function LiveBusTrackingView({
   }, [filteredRows]);
 
   const fitPoints = useMemo(() => {
-    const livePts = visibleMarkers
-      .filter((r) => r.freshness === 'LIVE' || r.freshness === 'STALE')
+    const activePts = visibleMarkers
+      .filter((r) => r.freshness === 'LIVE' || r.freshness === 'ACTIVE_BG')
       .map((r) => ({ lat: r.loc.lat, lng: r.loc.lng }));
-    if (livePts.length > 0) return livePts;
+    if (activePts.length > 0) return activePts;
     return visibleMarkers.map((r) => ({ lat: r.loc.lat, lng: r.loc.lng }));
   }, [visibleMarkers]);
 
   const liveCount = fleetRows.filter((r) => r.freshness === 'LIVE').length;
-  const staleCount = fleetRows.filter((r) => r.freshness === 'STALE').length;
+  const activeBgCount = fleetRows.filter((r) => r.freshness === 'ACTIVE_BG').length;
 
   function handleLocateMe() {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -764,7 +801,7 @@ export function LiveBusTrackingView({
 
         <div className="flex flex-wrap items-center gap-4 text-xs font-mono-tabular">
           <span className="text-[#22C55E] font-semibold">Live: {liveCount}</span>
-          <span className="text-[#F59E0B] font-semibold">Stale: {staleCount}</span>
+          <span className="text-[#F59E0B] font-semibold">Active (BG): {activeBgCount}</span>
           <span className="text-[#AAB4CC]">Total Fleet: {fleetRows.length}</span>
         </div>
       </div>
@@ -804,6 +841,11 @@ export function LiveBusTrackingView({
           routes={routes}
           assignedBusNumbers={staffRecord?.assignedBusNumbers ?? []}
           fleetInDatabase={fleetInDatabase}
+          broadcaster={broadcaster}
+          selectedBusId={selectedBusId}
+          onSelectBusId={onSelectBusId}
+          sourceRole={sourceRole}
+          onSourceRoleChange={onSourceRoleChange}
           onRefreshAll={onRefreshAll}
           onNotify={onNotify}
         />

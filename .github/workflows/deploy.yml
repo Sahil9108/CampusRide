@@ -38,7 +38,7 @@ jobs:
         run: npx eslint firestore.rules
 
       - name: Run unit tests
-        run: bunx tsx --test src/lib/cbpms-logic.test.ts src/lib/cbpms-production.test.ts
+        run: bunx tsx --test src/lib/cbpms-logic.test.ts src/lib/cbpms-production.test.ts src/lib/active-trip.test.ts
 
       - name: Build production bundle
         run: bun run build

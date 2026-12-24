@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Bell,
@@ -15,12 +15,15 @@ import {
   Radio,
   Route as RouteIcon,
   Settings,
+  Square,
   Users,
   User as UserIcon,
   X,
 } from 'lucide-react';
 import { auth, logOut, signInWithGoogle } from './lib/firebase';
-import { DEFAULT_SYSTEM_SETTINGS, resolvePostLoginAction } from './lib/cbpms-logic';
+import { canRoleShareBusLocation, DEFAULT_SYSTEM_SETTINGS, resolvePostLoginAction } from './lib/cbpms-logic';
+import { useStaffLocationBroadcaster } from './hooks/useStaffLocationBroadcaster';
+import type { TelemetrySourceRole } from './types/production';
 import { SEED_BUSES, SEED_ROUTES } from './lib/seed-catalog';
 import {
   fetchAllApplications,
@@ -189,6 +192,68 @@ export default function App() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4500);
   }, []);
+
+  // Root-level persistent GPS broadcaster so tracking never stops when switching views
+  const [trackingSourceRole, setTrackingSourceRole] = useState<TelemetrySourceRole>('driver');
+  const [trackingSelectedBusId, setTrackingSelectedBusId] = useState<string>('');
+
+  const assignedBusNumbers = useMemo(
+    () => ownStaffRecord?.assignedBusNumbers ?? [],
+    [ownStaffRecord],
+  );
+
+  const eligibleTrackingBuses = useMemo(() => {
+    if (effectiveRole === 'ADMIN') return buses;
+    const assignedSet: Record<string, boolean> = {};
+    for (const num of assignedBusNumbers) {
+      assignedSet[num.trim().toUpperCase()] = true;
+    }
+    return buses.filter((b) => assignedSet[b.busNumber.trim().toUpperCase()]);
+  }, [assignedBusNumbers, buses, effectiveRole]);
+
+  useEffect(() => {
+    if (!trackingSelectedBusId && eligibleTrackingBuses.length > 0) {
+      setTrackingSelectedBusId(eligibleTrackingBuses[0].id);
+    } else if (
+      trackingSelectedBusId &&
+      eligibleTrackingBuses.length > 0 &&
+      !eligibleTrackingBuses.some((b) => b.id === trackingSelectedBusId)
+    ) {
+      setTrackingSelectedBusId(eligibleTrackingBuses[0].id);
+    }
+  }, [eligibleTrackingBuses, trackingSelectedBusId]);
+
+  const selectedTrackingBus = useMemo(
+    () => eligibleTrackingBuses.find((b) => b.id === trackingSelectedBusId) ?? null,
+    [eligibleTrackingBuses, trackingSelectedBusId],
+  );
+
+  const selectedTrackingRoute = useMemo(() => {
+    if (!selectedTrackingBus) return undefined;
+    return routes.find(
+      (r) => r.busId === selectedTrackingBus.id || r.busNumber === selectedTrackingBus.busNumber,
+    );
+  }, [routes, selectedTrackingBus]);
+
+  const broadcaster = useStaffLocationBroadcaster({
+    account,
+    userRole: effectiveRole,
+    sourceRole: trackingSourceRole,
+    assignedBusNumbers,
+    buses,
+    routes,
+    selectedBus: selectedTrackingBus,
+    linkedRoute: selectedTrackingRoute,
+    fleetInDatabase,
+    onNotify: pushToast,
+  });
+
+  useEffect(() => {
+    if (broadcaster.activeTripMeta) {
+      setTrackingSelectedBusId(broadcaster.activeTripMeta.busId);
+      setTrackingSourceRole(broadcaster.activeTripMeta.sourceRole);
+    }
+  }, [broadcaster.activeTripMeta]);
 
   const loadPublicCatalog = useCallback(async () => {
     setRoutesLoading(true);
@@ -370,6 +435,9 @@ export default function App() {
 
   async function handleConfirmLogout() {
     setLogoutModalOpen(false);
+    if (broadcaster.tripActive || broadcaster.starting) {
+      await broadcaster.stopTrip({ silent: true });
+    }
     await logOut();
     setView('home');
     pushToast('info', 'Signed out securely.');
@@ -624,6 +692,50 @@ export default function App() {
           )}
         </header>
 
+        {/* Persistent Active Trip Bar (stays visible across all tabs & pages until turned off) */}
+        {account && canRoleShareBusLocation(effectiveRole) && (broadcaster.tripActive || broadcaster.starting) && (
+          <div
+            role="status"
+            className="bg-[#0B1F1A] border-b border-[#22C55E]/40 text-white px-4 py-2.5 no-print"
+          >
+            <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#22C55E] animate-pulse shrink-0" />
+                <span className="font-semibold text-[#86EFAC] truncate">
+                  {broadcaster.starting && !broadcaster.tripActive
+                    ? `Starting GPS for ${broadcaster.activeTripMeta?.busNumber ?? selectedTrackingBus?.busNumber ?? 'bus'}...`
+                    : `GPS Active · ${broadcaster.activeTripMeta?.busNumber ?? selectedTrackingBus?.busNumber ?? 'Bus'} (${(broadcaster.activeTripMeta?.sourceRole ?? trackingSourceRole) === 'conductor' ? 'Conductor Backup' : 'Driver Primary'})`}
+                </span>
+                {broadcaster.writesSent > 0 && (
+                  <span className="hidden sm:inline font-mono-tabular text-[#AAB4CC]">
+                    · {broadcaster.writesSent} updates sent
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigateTo(effectiveRole === 'ADMIN' ? 'admin-tracking' : 'staff-tracking')
+                  }
+                  className="px-3 py-1.5 rounded-md border border-[#22C55E]/40 text-[#86EFAC] font-medium hover:bg-[#22C55E]/15 transition-colors"
+                >
+                  GPS Controls
+                </button>
+                <button
+                  type="button"
+                  disabled={broadcaster.stopping}
+                  onClick={() => void broadcaster.stopTrip()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#EF4444] text-white font-semibold hover:bg-[#DC2626] disabled:opacity-60 transition-colors"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>{broadcaster.stopping ? 'Turning off...' : 'Turn Off'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Main Content */}
         {!authReady ? (
           <main className="flex-1 flex items-center justify-center p-8">
@@ -778,6 +890,11 @@ export default function App() {
                   routes={routes}
                   staffRecord={ownStaffRecord}
                   fleetInDatabase={fleetInDatabase}
+                  broadcaster={broadcaster}
+                  selectedBusId={trackingSelectedBusId}
+                  onSelectBusId={setTrackingSelectedBusId}
+                  sourceRole={trackingSourceRole}
+                  onSourceRoleChange={setTrackingSourceRole}
                   onRefreshAll={refreshAllData}
                   onNotify={pushToast}
                 />
@@ -804,6 +921,11 @@ export default function App() {
                   buses={buses}
                   routes={routes}
                   fleetInDatabase={fleetInDatabase}
+                  broadcaster={broadcaster}
+                  selectedBusId={trackingSelectedBusId}
+                  onSelectBusId={setTrackingSelectedBusId}
+                  sourceRole={trackingSourceRole}
+                  onSourceRoleChange={setTrackingSourceRole}
                   onRefreshAll={refreshAllData}
                   onNotify={pushToast}
                 />
